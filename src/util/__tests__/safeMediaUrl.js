@@ -36,17 +36,22 @@ describe('assertMediaUrl', () => {
 
 describe('default agents', () => {
   // Refused before connecting, so no request leaves the machine.
-  it.each(['127.0.0.1', '169.254.169.254', '[::1]', 'localhost'])(
-    'refuse %s without revealing the address',
-    async (host) => {
-      const error = await fetch(
-        await createSafeMediaRequest(`http://${host}/latest/meta-data/`)
-      ).catch((e) => e);
-      expect(error.message).toBe(
-        `request to http://${host}/latest/meta-data/ failed, reason: Media URL must not point to a non-public address`
-      );
-    }
-  );
+  it.each([
+    '127.0.0.1',
+    '169.254.169.254',
+    '[::1]',
+    'localhost',
+    // allowMetaIPAddress is on, so only our filter refuses these
+    '0.0.0.0',
+    '[::]',
+  ])('refuse %s without revealing the address', async (host) => {
+    const error = await fetch(
+      await createSafeMediaRequest(`http://${host}/latest/meta-data/`)
+    ).catch((e) => e);
+    expect(error.message).toBe(
+      `request to http://${host}/latest/meta-data/ failed, reason: Media URL must not point to a non-public address`
+    );
+  });
 });
 
 describe('createSafeMediaRequest', () => {

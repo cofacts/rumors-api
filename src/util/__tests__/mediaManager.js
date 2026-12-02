@@ -40,7 +40,7 @@ describe('SafeMediaManager', () => {
     expect(querySpy).toHaveBeenCalledWith({ id: 'image.abc.def' });
   });
 
-  it('rejects private URLs without fetching', async () => {
+  it('rejects invalid and non-http URLs without fetching', async () => {
     await expect(mediaManager.insert({ url: 'not a url' })).rejects.toThrow(
       /not a valid absolute URL/
     );
