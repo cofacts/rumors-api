@@ -49,6 +49,7 @@ describe('ListArticles filter.mediaUrl', () => {
   it.each([
     'http://metadata.google.internal/computeMetadata/v1/',
     'http://localhost:9200/_cat/indices',
+    'http://localhost..:9200/_cat/indices',
     'file:///etc/passwd',
   ])('rejects %s without fetching it', async (mediaUrl) => {
     const { data, errors } = await LIST_ARTICLES(mediaUrl);
@@ -66,7 +67,8 @@ describe('ListArticles filter.mediaUrl', () => {
     ]) {
       const { data, errors } = await LIST_ARTICLES(mediaUrl);
       expect(data.ListArticles).toBeNull();
-      expect(errors[0].message).toMatch(/is not allowed/);
+      // Must not reveal the address
+      expect(errors[0].message).toMatch(/non-public address$/);
     }
     expect(requestedPaths).toEqual([]);
   });
@@ -89,9 +91,9 @@ describe('ListArticles filter.mediaUrl', () => {
       const { errors: errors2 } = await LIST_ARTICLES(
         `http://rebind.example.com:${port}/a.jpg`
       );
-      expect(errors2[0].message).toMatch(
-        /rebind\.example\.com.+is not allowed/
-      );
+      // Must not reveal what the internal hostname resolves to
+      expect(errors2[0].message).toMatch(/non-public address$/);
+      expect(errors2[0].message).not.toMatch('127.0.0.1');
       expect(querySpy).toHaveBeenCalledTimes(1);
       expect(lookupSpy).toHaveBeenCalledWith(
         'rebind.example.com',

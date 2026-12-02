@@ -23,6 +23,12 @@ import { Request } from 'node-fetch';
 /** Max number of redirects to follow for a media URL */
 export const MAX_REDIRECTS = 5;
 
+/**
+ * Timeout (ms) for connecting and receiving response headers of each fetch, including
+ * the re-fetches in media-manager's insert(). It does not limit reading the body.
+ */
+export const FETCH_TIMEOUT = 30000;
+
 const ALLOWED_PROTOCOLS = new Set(['http:', 'https:']);
 
 /**
@@ -69,7 +75,7 @@ export function assertMediaUrl(mediaUrl) {
   }
 
   // WHATWG URL lower-cases hostnames, and normalizes IPv4 like `0x7f.1` into dotted form.
-  const hostname = url.hostname.replace(/\.$/, '');
+  const hostname = url.hostname.replace(/\.+$/, '');
   if (!hostname) {
     throw new MediaUrlNotAllowedError('Media URL must have a hostname');
   }
@@ -83,33 +89,42 @@ export function assertMediaUrl(mediaUrl) {
   return url;
 }
 
-let requestFilteringAgentPromise;
 /**
- * request-filtering-agent is ESM-only. Jest (run with --experimental-vm-modules)
- * cannot require() it, so it is loaded with a dynamic import.
+ * Allows only public unicast addresses. `range` is computed by request-filtering-agent
+ * (ipaddr.js range, where IPv6 outside of 2000::/3 is "reserved"), the same range its
+ * built-in check uses.
+ *
+ * Unlike the built-in check, the error does not include the address or hostname, as it
+ * is returned to API clients and would reveal internal DNS records.
  */
-function loadRequestFilteringAgent() {
-  if (!requestFilteringAgentPromise) {
-    requestFilteringAgentPromise = import('request-filtering-agent');
-  }
-  return requestFilteringAgentPromise;
+function allowOnlyPublicAddress(address, { range }) {
+  if (range === 'unicast') return true;
+  throw new MediaUrlNotAllowedError(
+    'Media URL must not point to a non-public address'
+  );
 }
 
+const DEFAULT_AGENT_OPTIONS = {
+  // Leave the decision to `filter`, so that blocked connections get its generic error
+  allowPrivateIPAddress: true,
+  allowMetaIPAddress: true,
+  filter: allowOnlyPublicAddress,
+  // Same as the agent's default, but resolved through this module's `dns`, so tests
+  // can mock DNS answers.
+  lookup: (...args) => dns.lookup(...args),
+};
+
 /**
- * @param {object} [agentOptions] - passed to request-filtering-agent; only for testing.
- *   By default, only public unicast addresses are allowed.
+ * @param {object} [agentOptions] - overrides request-filtering-agent options; only for testing.
  * @returns {Promise<{httpAgent: http.Agent, httpsAgent: https.Agent, agent: (parsedURL: URL) => http.Agent}>}
  *   `agent` is for node-fetch's `agent` option, picking the agent for each URL / redirect hop.
  */
 export async function createSafeAgents(agentOptions = {}) {
+  // request-filtering-agent is ESM-only. Jest (run with --experimental-vm-modules)
+  // cannot require() it, so it is loaded with a dynamic import.
   const { RequestFilteringHttpAgent, RequestFilteringHttpsAgent } =
-    await loadRequestFilteringAgent();
-  const options = {
-    // Same as the agent's default, but resolved through this module's `dns`, so tests
-    // can mock DNS answers.
-    lookup: (...args) => dns.lookup(...args),
-    ...agentOptions,
-  };
+    await import('request-filtering-agent');
+  const options = { ...DEFAULT_AGENT_OPTIONS, ...agentOptions };
   const httpAgent = new RequestFilteringHttpAgent(options);
   const httpsAgent = new RequestFilteringHttpsAgent(options);
   return {
@@ -123,6 +138,16 @@ export async function createSafeAgents(agentOptions = {}) {
 let defaultAgentsPromise;
 
 /**
+ * A node-fetch Request that reads as its URL in strings, as media-manager puts the
+ * URL it is given into error messages.
+ */
+class MediaRequest extends Request {
+  toString() {
+    return this.url;
+  }
+}
+
+/**
  * Validates `mediaUrl` and wraps it in a node-fetch `Request` that can only reach
  * public addresses, including on redirects.
  *
@@ -134,11 +159,12 @@ let defaultAgentsPromise;
 export async function createSafeMediaRequest(mediaUrl, agents) {
   const url = assertMediaUrl(mediaUrl);
   if (!agents) {
-    if (!defaultAgentsPromise) defaultAgentsPromise = createSafeAgents();
+    defaultAgentsPromise ??= createSafeAgents();
     agents = await defaultAgentsPromise;
   }
-  return new Request(url.href, {
+  return new MediaRequest(url.href, {
     agent: agents.agent,
     follow: MAX_REDIRECTS,
+    timeout: FETCH_TIMEOUT,
   });
 }

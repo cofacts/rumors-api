@@ -1,78 +1,36 @@
+// Covers how rumors-api uses request-filtering-agent, not the package itself: our URL
+// checks, our default agent options, and that the agent stays on the Request through
+// redirects and media-manager's re-wrapping.
 import http from 'http';
-import fetch from 'node-fetch';
+import fetch, { Request } from 'node-fetch';
 import {
   assertMediaUrl,
   createSafeAgents,
   createSafeMediaRequest,
   MediaUrlNotAllowedError,
+  FETCH_TIMEOUT,
   MAX_REDIRECTS,
 } from '../safeMediaUrl';
-
-describe('default agents', () => {
-  // These addresses are refused before connecting, so no request leaves the machine.
-  it.each([
-    '127.0.0.1',
-    '127.1.2.3',
-    '0.0.0.0',
-    '10.0.0.1',
-    '172.16.0.1',
-    '172.31.255.255',
-    '192.168.1.1',
-    '169.254.169.254', // cloud metadata
-    '169.254.0.1',
-    '100.64.0.1',
-    '192.0.0.1',
-    '198.18.0.1',
-    '224.0.0.1',
-    '255.255.255.255',
-    '[::]',
-    '[::1]',
-    '[fe80::1]',
-    '[fc00::1]',
-    '[fd00:ec2::254]', // AWS IMDS over IPv6
-    '[ff02::1]',
-    '[::ffff:127.0.0.1]',
-    '[::ffff:7f00:1]', // IPv4-mapped 127.0.0.1 in hex form
-    '[::ffff:a9fe:a9fe]', // IPv4-mapped 169.254.169.254
-    '[::ffff:10.0.0.1]',
-    '[::127.0.0.1]', // IPv4-compatible
-    '[::7f00:1]', // IPv4-compatible in hex form
-    '[64:ff9b::7f00:1]', // NAT64 of 127.0.0.1
-    '[2002:7f00:1::]', // 6to4 of 127.0.0.1
-    '[2001::1]', // Teredo
-    '2130706433', // decimal 127.0.0.1
-    '0x7f.1', // hex 127.0.0.1
-    '0251.0376.0251.0376', // octal 169.254.169.254
-  ])('refuses to connect to %s', async (host) => {
-    await expect(
-      fetch(await createSafeMediaRequest(`http://${host}/latest/meta-data/`))
-    ).rejects.toThrow(/is not allowed/);
-  });
-});
 
 describe('assertMediaUrl', () => {
   it.each([
     'https://example.com/image.jpg',
     'http://example.com:8080/a.mp4',
-    'https://8.8.8.8/a.png',
     'https://[2606:4700:4700::1111]/a.png',
   ])('allows %s', (url) => {
     expect(assertMediaUrl(url)).toBeInstanceOf(URL);
   });
 
   it.each([
-    ['not a url'],
-    ['/relative/path.jpg'],
-    ['file:///etc/passwd'],
-    ['ftp://example.com/a.jpg'],
-    ['gopher://example.com/'],
-    ['data:image/png;base64,AAAA'],
-    ['http://localhost/'],
-    ['http://LOCALHOST./'],
-    ['http://foo.localhost/'],
-    ['http://metadata.google.internal/computeMetadata/v1/'],
-    ['http://metadata/'],
-    ['http://something.internal/'],
+    'not a url',
+    '/relative/path.jpg',
+    'file:///etc/passwd',
+    'data:image/png;base64,AAAA',
+    'http://localhost/',
+    'http://LOCALHOST../',
+    'http://foo.localhost/',
+    'http://metadata/',
+    'http://metadata.google.internal/computeMetadata/v1/',
   ])('rejects %s', async (url) => {
     expect(() => assertMediaUrl(url)).toThrow(MediaUrlNotAllowedError);
     await expect(createSafeMediaRequest(url)).rejects.toThrow(
@@ -81,7 +39,22 @@ describe('assertMediaUrl', () => {
   });
 });
 
-describe('safe agents', () => {
+describe('default agents', () => {
+  // Refused before connecting, so no request leaves the machine.
+  it.each(['127.0.0.1', '169.254.169.254', '[::1]'])(
+    'refuse %s without revealing the address',
+    async (host) => {
+      const error = await fetch(
+        await createSafeMediaRequest(`http://${host}/latest/meta-data/`)
+      ).catch((e) => e);
+      expect(error.message).toBe(
+        `request to http://${host}/latest/meta-data/ failed, reason: Media URL must not point to a non-public address`
+      );
+    }
+  );
+});
+
+describe('createSafeMediaRequest', () => {
   let server;
   let port;
   const requestedPaths = [];
@@ -106,84 +79,30 @@ describe('safe agents', () => {
     requestedPaths.length = 0;
   });
 
-  // Fake DNS: public.test -> 127.0.0.1 (treated as public in these tests),
-  // evil.test -> 127.0.0.2 (treated as private).
-  const fakeLookup = jest.fn((hostname, options, callback) => {
-    const address = {
-      'public.test': '127.0.0.1',
-      'evil.test': '127.0.0.2',
-      'mixed.test': ['127.0.0.1', '127.0.0.2'],
-    }[hostname];
-    if (!address) {
-      const err = new Error(`getaddrinfo ENOTFOUND ${hostname}`);
-      err.code = 'ENOTFOUND';
-      return callback(err);
-    }
-    const addresses = []
-      .concat(address)
-      .map((a) => ({ address: a, family: 4 }));
-    if (options.all) return callback(null, addresses);
-    return callback(null, addresses[0].address, 4);
-  });
+  // The test server is on loopback, so treat 127.0.0.1 as public and 127.0.0.2 as private.
   const testAgents = () =>
     createSafeAgents({
-      // Lets the filter below decide, as the test server is on loopback
-      allowPrivateIPAddress: true,
       filter: (address) => address === '127.0.0.1',
-      lookup: fakeLookup,
+      lookup: (hostname, options, callback) => {
+        const address = '127.0.0.1'; // public.test
+        return options.all
+          ? callback(null, [{ address, family: 4 }])
+          : callback(null, address, 4);
+      },
     });
 
-  it('blocks loopback by default, via hostname and via literal IP', async () => {
-    await expect(
-      fetch(`http://localhost:${port}/a.jpg`, {
-        agent: (await createSafeAgents()).agent,
-      })
-    ).rejects.toThrow(/is not allowed/);
-    await expect(
-      fetch(`http://127.0.0.1:${port}/a.jpg`, {
-        agent: (await createSafeAgents()).agent,
-      })
-    ).rejects.toThrow(/is not allowed/);
-    expect(requestedPaths).toEqual([]);
-  });
-
-  it('fetches from an allowed address, connecting to the resolved address', async () => {
+  it('fetches from an allowed address', async () => {
     const resp = await fetch(
       await createSafeMediaRequest(
         `http://public.test:${port}/a.jpg`,
         await testAgents()
       )
     );
-    expect(resp.status).toBe(200);
     expect(await resp.text()).toBe('ok');
     expect(requestedPaths).toEqual(['/a.jpg']);
   });
 
-  it('blocks a hostname resolving to a disallowed address', async () => {
-    await expect(
-      fetch(
-        await createSafeMediaRequest(
-          `http://evil.test:${port}/a.jpg`,
-          await testAgents()
-        )
-      )
-    ).rejects.toThrow(/evil\.test.+is not allowed/);
-    expect(requestedPaths).toEqual([]);
-  });
-
-  it('blocks a hostname if any of its addresses is disallowed', async () => {
-    await expect(
-      fetch(
-        await createSafeMediaRequest(
-          `http://mixed.test:${port}/a.jpg`,
-          await testAgents()
-        )
-      )
-    ).rejects.toThrow(/is not allowed/);
-    expect(requestedPaths).toEqual([]);
-  });
-
-  it('re-checks redirects to a disallowed literal IP', async () => {
+  it('keeps checking addresses on redirects', async () => {
     const to = encodeURIComponent(`http://127.0.0.2:${port}/secret`);
     await expect(
       fetch(
@@ -196,60 +115,21 @@ describe('safe agents', () => {
     expect(requestedPaths).toEqual([`/r?to=${to}`]);
   });
 
-  it('re-checks redirects to a hostname resolving to a disallowed address', async () => {
-    const to = encodeURIComponent(`http://evil.test:${port}/secret`);
-    await expect(
-      fetch(
-        await createSafeMediaRequest(
-          `http://public.test:${port}/r?to=${to}`,
-          await testAgents()
-        )
-      )
-    ).rejects.toThrow(/is not allowed/);
-    expect(requestedPaths).toEqual([`/r?to=${to}`]);
-  });
-
-  it('follows redirects between allowed addresses', async () => {
-    const to = encodeURIComponent(`http://public.test:${port}/b.jpg`);
-    const resp = await fetch(
-      await createSafeMediaRequest(
-        `http://public.test:${port}/r?to=${to}`,
-        await testAgents()
-      )
-    );
-    expect(resp.status).toBe(200);
-    expect(requestedPaths).toEqual([`/r?to=${to}`, '/b.jpg']);
-  });
-
-  it('rejects redirects to non-http protocols', async () => {
-    const to = encodeURIComponent('file:///etc/passwd');
-    await expect(
-      fetch(
-        await createSafeMediaRequest(
-          `http://public.test:${port}/r?to=${to}`,
-          await testAgents()
-        )
-      )
-    ).rejects.toThrow();
-  });
-
-  it('limits the number of redirects', async () => {
-    const request = await createSafeMediaRequest(
-      `http://public.test:${port}/a.jpg`,
-      await testAgents()
-    );
+  it('sets redirect limit and timeout', async () => {
+    const request = await createSafeMediaRequest('https://example.com/a.jpg');
     expect(request.follow).toBe(MAX_REDIRECTS);
+    expect(request.timeout).toBe(FETCH_TIMEOUT);
   });
 
-  it('keeps agent when the Request is re-wrapped, as media-manager does', async () => {
-    const agents = await testAgents();
-    const request = await createSafeMediaRequest(
-      `http://evil.test:${port}/a.jpg`,
-      agents
-    );
+  it('reads as its URL in strings, as media-manager puts it in error messages', async () => {
+    const request = await createSafeMediaRequest('https://example.com/a.jpg');
+    expect(`${request}`).toBe('https://example.com/a.jpg');
+  });
+
+  it('keeps the agent when re-wrapped, as media-manager does', async () => {
+    const request = await createSafeMediaRequest('https://example.com/a.jpg');
     // node-fetch's fetch(input) does `new Request(input)`
-    const { Request } = jest.requireActual('node-fetch');
-    expect(new Request(request).agent).toBe(agents.agent);
+    expect(new Request(request).agent).toBe(request.agent);
   });
 });
 

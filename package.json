@@ -144,6 +144,6 @@
     "workerIdleMemoryLimit": 0.8
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12"
   }
 }
