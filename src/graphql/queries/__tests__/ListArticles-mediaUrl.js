@@ -47,17 +47,28 @@ describe('ListArticles filter.mediaUrl', () => {
   afterEach(() => querySpy.mockRestore());
 
   it.each([
-    'http://169.254.169.254/latest/meta-data/iam/security-credentials/',
     'http://metadata.google.internal/computeMetadata/v1/',
-    'http://127.0.0.1:9200/_cat/indices',
-    'http://[::1]/',
-    'http://10.0.0.1/',
+    'http://localhost:9200/_cat/indices',
     'file:///etc/passwd',
   ])('rejects %s without fetching it', async (mediaUrl) => {
     const { data, errors } = await LIST_ARTICLES(mediaUrl);
     expect(data.ListArticles).toBeNull();
     expect(errors[0].message).toMatch(/^Media URL/);
     expect(querySpy).not.toHaveBeenCalled();
+  });
+
+  it('refuses to connect to non-public literal IPs', async () => {
+    for (const mediaUrl of [
+      `http://127.0.0.1:${port}/a.jpg`,
+      `http://[::1]:${port}/a.jpg`,
+      'http://169.254.169.254/latest/meta-data/iam/security-credentials/',
+      'http://10.0.0.1/',
+    ]) {
+      const { data, errors } = await LIST_ARTICLES(mediaUrl);
+      expect(data.ListArticles).toBeNull();
+      expect(errors[0].message).toMatch(/is not allowed/);
+    }
+    expect(requestedPaths).toEqual([]);
   });
 
   it('rejects hostnames resolving to a private address without connecting', async () => {
@@ -79,7 +90,7 @@ describe('ListArticles filter.mediaUrl', () => {
         `http://rebind.example.com:${port}/a.jpg`
       );
       expect(errors2[0].message).toMatch(
-        /rebind\.example\.com.+non-public address/
+        /rebind\.example\.com.+is not allowed/
       );
       expect(querySpy).toHaveBeenCalledTimes(1);
       expect(lookupSpy).toHaveBeenCalledWith(

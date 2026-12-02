@@ -4,25 +4,12 @@ import {
   assertMediaUrl,
   createSafeAgents,
   createSafeMediaRequest,
-  isPublicAddress,
   MediaUrlNotAllowedError,
   MAX_REDIRECTS,
 } from '../safeMediaUrl';
 
-describe('isPublicAddress', () => {
-  it.each([
-    '8.8.8.8',
-    '1.1.1.1',
-    '140.112.8.116',
-    '172.32.0.1', // just outside 172.16.0.0/12
-    '100.128.0.1', // just outside 100.64.0.0/10
-    '2606:4700:4700::1111',
-    '2001:4860:4860::8888',
-    '::ffff:8.8.8.8',
-  ])('allows public address %s', (address) => {
-    expect(isPublicAddress(address)).toBe(true);
-  });
-
+describe('default agents', () => {
+  // These addresses are refused before connecting, so no request leaves the machine.
   it.each([
     '127.0.0.1',
     '127.1.2.3',
@@ -38,26 +25,28 @@ describe('isPublicAddress', () => {
     '198.18.0.1',
     '224.0.0.1',
     '255.255.255.255',
-    '::',
-    '::1',
+    '[::]',
     '[::1]',
-    'fe80::1',
-    'fc00::1',
-    'fd00:ec2::254', // AWS IMDS over IPv6
-    'ff02::1',
-    '::ffff:127.0.0.1',
-    '::ffff:7f00:1', // IPv4-mapped 127.0.0.1 in hex form
-    '::ffff:a9fe:a9fe', // IPv4-mapped 169.254.169.254
-    '::ffff:10.0.0.1',
-    '::127.0.0.1', // IPv4-compatible
-    '64:ff9b::7f00:1', // NAT64 of 127.0.0.1
-    '2002:7f00:1::', // 6to4 of 127.0.0.1
-    '2001::1', // Teredo
-    'not-an-ip',
-    '',
-    undefined,
-  ])('rejects non-public address %s', (address) => {
-    expect(isPublicAddress(address)).toBe(false);
+    '[fe80::1]',
+    '[fc00::1]',
+    '[fd00:ec2::254]', // AWS IMDS over IPv6
+    '[ff02::1]',
+    '[::ffff:127.0.0.1]',
+    '[::ffff:7f00:1]', // IPv4-mapped 127.0.0.1 in hex form
+    '[::ffff:a9fe:a9fe]', // IPv4-mapped 169.254.169.254
+    '[::ffff:10.0.0.1]',
+    '[::127.0.0.1]', // IPv4-compatible
+    '[::7f00:1]', // IPv4-compatible in hex form
+    '[64:ff9b::7f00:1]', // NAT64 of 127.0.0.1
+    '[2002:7f00:1::]', // 6to4 of 127.0.0.1
+    '[2001::1]', // Teredo
+    '2130706433', // decimal 127.0.0.1
+    '0x7f.1', // hex 127.0.0.1
+    '0251.0376.0251.0376', // octal 169.254.169.254
+  ])('refuses to connect to %s', async (host) => {
+    await expect(
+      fetch(await createSafeMediaRequest(`http://${host}/latest/meta-data/`))
+    ).rejects.toThrow(/is not allowed/);
   });
 });
 
@@ -78,26 +67,17 @@ describe('assertMediaUrl', () => {
     ['ftp://example.com/a.jpg'],
     ['gopher://example.com/'],
     ['data:image/png;base64,AAAA'],
-    ['http://127.0.0.1/'],
-    ['http://127.0.0.1:9200/_cat/indices'],
-    ['http://169.254.169.254/latest/meta-data/'],
-    ['http://[::1]/'],
-    ['http://[::ffff:127.0.0.1]/'],
-    ['http://[fd00:ec2::254]/'],
-    ['http://0.0.0.0/'],
-    ['http://10.1.2.3/'],
-    ['http://192.168.0.1/'],
-    ['http://2130706433/'], // decimal 127.0.0.1
-    ['http://0x7f.1/'], // hex 127.0.0.1
-    ['http://0251.0376.0251.0376/'], // octal 169.254.169.254
     ['http://localhost/'],
     ['http://LOCALHOST./'],
     ['http://foo.localhost/'],
     ['http://metadata.google.internal/computeMetadata/v1/'],
     ['http://metadata/'],
     ['http://something.internal/'],
-  ])('rejects %s', (url) => {
+  ])('rejects %s', async (url) => {
     expect(() => assertMediaUrl(url)).toThrow(MediaUrlNotAllowedError);
+    await expect(createSafeMediaRequest(url)).rejects.toThrow(
+      MediaUrlNotAllowedError
+    );
   });
 });
 
@@ -147,27 +127,32 @@ describe('safe agents', () => {
   });
   const testAgents = () =>
     createSafeAgents({
-      isAllowedAddress: (address) => address === '127.0.0.1',
+      // Lets the filter below decide, as the test server is on loopback
+      allowPrivateIPAddress: true,
+      filter: (address) => address === '127.0.0.1',
       lookup: fakeLookup,
     });
 
   it('blocks loopback by default, via hostname and via literal IP', async () => {
     await expect(
       fetch(`http://localhost:${port}/a.jpg`, {
-        agent: createSafeAgents().agent,
+        agent: (await createSafeAgents()).agent,
       })
-    ).rejects.toThrow(/non-public address/);
+    ).rejects.toThrow(/is not allowed/);
     await expect(
       fetch(`http://127.0.0.1:${port}/a.jpg`, {
-        agent: createSafeAgents().agent,
+        agent: (await createSafeAgents()).agent,
       })
-    ).rejects.toThrow(/non-public address/);
+    ).rejects.toThrow(/is not allowed/);
     expect(requestedPaths).toEqual([]);
   });
 
   it('fetches from an allowed address, connecting to the resolved address', async () => {
     const resp = await fetch(
-      createSafeMediaRequest(`http://public.test:${port}/a.jpg`, testAgents())
+      await createSafeMediaRequest(
+        `http://public.test:${port}/a.jpg`,
+        await testAgents()
+      )
     );
     expect(resp.status).toBe(200);
     expect(await resp.text()).toBe('ok');
@@ -177,18 +162,24 @@ describe('safe agents', () => {
   it('blocks a hostname resolving to a disallowed address', async () => {
     await expect(
       fetch(
-        createSafeMediaRequest(`http://evil.test:${port}/a.jpg`, testAgents())
+        await createSafeMediaRequest(
+          `http://evil.test:${port}/a.jpg`,
+          await testAgents()
+        )
       )
-    ).rejects.toThrow(/evil\.test.+non-public address/);
+    ).rejects.toThrow(/evil\.test.+is not allowed/);
     expect(requestedPaths).toEqual([]);
   });
 
   it('blocks a hostname if any of its addresses is disallowed', async () => {
     await expect(
       fetch(
-        createSafeMediaRequest(`http://mixed.test:${port}/a.jpg`, testAgents())
+        await createSafeMediaRequest(
+          `http://mixed.test:${port}/a.jpg`,
+          await testAgents()
+        )
       )
-    ).rejects.toThrow(/non-public address/);
+    ).rejects.toThrow(/is not allowed/);
     expect(requestedPaths).toEqual([]);
   });
 
@@ -196,12 +187,12 @@ describe('safe agents', () => {
     const to = encodeURIComponent(`http://127.0.0.2:${port}/secret`);
     await expect(
       fetch(
-        createSafeMediaRequest(
+        await createSafeMediaRequest(
           `http://public.test:${port}/r?to=${to}`,
-          testAgents()
+          await testAgents()
         )
       )
-    ).rejects.toThrow(/non-public address/);
+    ).rejects.toThrow(/is not allowed/);
     expect(requestedPaths).toEqual([`/r?to=${to}`]);
   });
 
@@ -209,21 +200,21 @@ describe('safe agents', () => {
     const to = encodeURIComponent(`http://evil.test:${port}/secret`);
     await expect(
       fetch(
-        createSafeMediaRequest(
+        await createSafeMediaRequest(
           `http://public.test:${port}/r?to=${to}`,
-          testAgents()
+          await testAgents()
         )
       )
-    ).rejects.toThrow(/non-public address/);
+    ).rejects.toThrow(/is not allowed/);
     expect(requestedPaths).toEqual([`/r?to=${to}`]);
   });
 
   it('follows redirects between allowed addresses', async () => {
     const to = encodeURIComponent(`http://public.test:${port}/b.jpg`);
     const resp = await fetch(
-      createSafeMediaRequest(
+      await createSafeMediaRequest(
         `http://public.test:${port}/r?to=${to}`,
-        testAgents()
+        await testAgents()
       )
     );
     expect(resp.status).toBe(200);
@@ -234,25 +225,25 @@ describe('safe agents', () => {
     const to = encodeURIComponent('file:///etc/passwd');
     await expect(
       fetch(
-        createSafeMediaRequest(
+        await createSafeMediaRequest(
           `http://public.test:${port}/r?to=${to}`,
-          testAgents()
+          await testAgents()
         )
       )
     ).rejects.toThrow();
   });
 
   it('limits the number of redirects', async () => {
-    const request = createSafeMediaRequest(
+    const request = await createSafeMediaRequest(
       `http://public.test:${port}/a.jpg`,
-      testAgents()
+      await testAgents()
     );
     expect(request.follow).toBe(MAX_REDIRECTS);
   });
 
   it('keeps agent when the Request is re-wrapped, as media-manager does', async () => {
-    const agents = testAgents();
-    const request = createSafeMediaRequest(
+    const agents = await testAgents();
+    const request = await createSafeMediaRequest(
       `http://evil.test:${port}/a.jpg`,
       agents
     );

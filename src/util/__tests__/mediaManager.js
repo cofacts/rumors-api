@@ -42,8 +42,8 @@ describe('SafeMediaManager', () => {
 
   it('rejects private URLs without fetching', async () => {
     await expect(
-      mediaManager.query({ url: 'http://169.254.169.254/latest/meta-data/' })
-    ).rejects.toThrow(/non-public address/);
+      mediaManager.query({ url: 'http://localhost:9200/' })
+    ).rejects.toThrow(/internal host/);
     await expect(
       mediaManager.insert({ url: 'http://metadata.google.internal/' })
     ).rejects.toThrow(/internal host/);
