@@ -46,21 +46,20 @@ describe('ListArticles filter.mediaUrl', () => {
   });
   afterEach(() => querySpy.mockRestore());
 
-  it.each([
-    'http://metadata.google.internal/computeMetadata/v1/',
-    'http://localhost:9200/_cat/indices',
-    'http://localhost..:9200/_cat/indices',
-    'file:///etc/passwd',
-  ])('rejects %s without fetching it', async (mediaUrl) => {
-    const { data, errors } = await LIST_ARTICLES(mediaUrl);
-    expect(data.ListArticles).toBeNull();
-    expect(errors[0].message).toMatch(/^Media URL/);
-    expect(querySpy).not.toHaveBeenCalled();
-  });
+  it.each(['file:///etc/passwd', 'not a url'])(
+    'rejects %s without fetching it',
+    async (mediaUrl) => {
+      const { data, errors } = await LIST_ARTICLES(mediaUrl);
+      expect(data.ListArticles).toBeNull();
+      expect(errors[0].message).toMatch(/^Media URL/);
+      expect(querySpy).not.toHaveBeenCalled();
+    }
+  );
 
-  it('refuses to connect to non-public literal IPs', async () => {
+  it('refuses to connect to non-public addresses', async () => {
     for (const mediaUrl of [
       `http://127.0.0.1:${port}/a.jpg`,
+      `http://localhost:${port}/a.jpg`,
       `http://[::1]:${port}/a.jpg`,
       'http://169.254.169.254/latest/meta-data/iam/security-credentials/',
       'http://10.0.0.1/',
@@ -74,11 +73,8 @@ describe('ListArticles filter.mediaUrl', () => {
   });
 
   it('rejects hostnames resolving to a private address without connecting', async () => {
-    const { errors } = await LIST_ARTICLES(`http://localhost:${port}/a.jpg`);
-    expect(errors[0].message).toMatch(/internal host/);
-
-    // A hostname that is not blocked by name, but its DNS record points to loopback
-    // (or changes to loopback after a check, i.e. DNS rebinding).
+    // A hostname whose DNS record points to loopback (or changes to loopback after a
+    // check, i.e. DNS rebinding).
     // The fetch inside media-manager must be refused when connecting.
     const lookupSpy = jest
       .spyOn(dns, 'lookup')

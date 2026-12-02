@@ -31,18 +31,6 @@ export const FETCH_TIMEOUT = 30000;
 
 const ALLOWED_PROTOCOLS = new Set(['http:', 'https:']);
 
-/**
- * Hostnames rejected before any lookup. The agent's address check is what actually
- * protects us; this only gives a clearer error for well-known internal names.
- */
-const BLOCKED_HOSTNAME_PATTERNS = [
-  /^localhost$/,
-  /\.localhost$/,
-  /^metadata$/,
-  /\.internal$/,
-  /\.local$/,
-];
-
 export class MediaUrlNotAllowedError extends Error {
   constructor(message) {
     super(message);
@@ -52,9 +40,8 @@ export class MediaUrlNotAllowedError extends Error {
 }
 
 /**
- * Checks what can be checked on the URL alone: syntax, protocol and hostname.
- * IP addresses, literal or resolved, are checked when connecting; see
- * {@link createSafeAgents}.
+ * Checks the URL syntax and protocol. Where the URL points to, by literal IP or by
+ * hostname, is checked when connecting; see {@link createSafeAgents}.
  *
  * @param {string} mediaUrl
  * @returns {URL} the parsed URL
@@ -71,18 +58,6 @@ export function assertMediaUrl(mediaUrl) {
   if (!ALLOWED_PROTOCOLS.has(url.protocol)) {
     throw new MediaUrlNotAllowedError(
       'Media URL must use http or https protocol'
-    );
-  }
-
-  // WHATWG URL lower-cases hostnames, and normalizes IPv4 like `0x7f.1` into dotted form.
-  const hostname = url.hostname.replace(/\.+$/, '');
-  if (!hostname) {
-    throw new MediaUrlNotAllowedError('Media URL must have a hostname');
-  }
-
-  if (BLOCKED_HOSTNAME_PATTERNS.some((re) => re.test(hostname))) {
-    throw new MediaUrlNotAllowedError(
-      'Media URL must not point to an internal host'
     );
   }
 

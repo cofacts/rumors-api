@@ -26,11 +26,6 @@ describe('assertMediaUrl', () => {
     '/relative/path.jpg',
     'file:///etc/passwd',
     'data:image/png;base64,AAAA',
-    'http://localhost/',
-    'http://LOCALHOST../',
-    'http://foo.localhost/',
-    'http://metadata/',
-    'http://metadata.google.internal/computeMetadata/v1/',
   ])('rejects %s', async (url) => {
     expect(() => assertMediaUrl(url)).toThrow(MediaUrlNotAllowedError);
     await expect(createSafeMediaRequest(url)).rejects.toThrow(
@@ -41,7 +36,7 @@ describe('assertMediaUrl', () => {
 
 describe('default agents', () => {
   // Refused before connecting, so no request leaves the machine.
-  it.each(['127.0.0.1', '169.254.169.254', '[::1]'])(
+  it.each(['127.0.0.1', '169.254.169.254', '[::1]', 'localhost'])(
     'refuse %s without revealing the address',
     async (host) => {
       const error = await fetch(
