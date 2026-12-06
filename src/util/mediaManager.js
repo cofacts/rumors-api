@@ -4,6 +4,12 @@ import { createSafeMediaRequest } from './safeMediaUrl';
 export const IMAGE_PREVIEW = 'webp600w';
 export const IMAGE_THUMBNAIL = 'jpg240h';
 
+// Transcoder writes sprite sheets as <filePrefix><10-digit index>.jpeg and cannot drop the
+// index or the extension, so the output file names are used as the variant names.
+// AUDIO has no variants.
+export const VIDEO_THUMBNAIL = 'jpg240h0000000000.jpeg';
+export const VIDEO_PREVIEW = 'sprite180h0000000000.jpeg';
+
 /**
  * Replaces a user-provided `url` string with a node-fetch Request that can only
  * reach public addresses. See util/safeMediaUrl.
