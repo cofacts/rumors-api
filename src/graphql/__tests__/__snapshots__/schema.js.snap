@@ -1062,11 +1062,13 @@ enum AttachmentVariantEnum {
   \\"\\"\\"The original file. Only available to logged-in users.\\"\\"\\"
   ORIGINAL
 
-  \\"\\"\\"Downsized file. Fixed-width webp for images; other type TBD.\\"\\"\\"
+  \\"\\"\\"
+  Downsized file. Fixed-width webp for images; for videos, a jpeg sprite sheet of 12 frames from the whole video in a 4 x 3 grid, each 180px high. Null for audio, and for a video whose sprite sheet is not generated yet.
+  \\"\\"\\"
   PREVIEW
 
   \\"\\"\\"
-  Tiny, static image representing the attachment. Fixed-height jpeg for images; other types TBD.
+  Tiny, static image representing the attachment. Fixed-height jpeg for images and videos (240px high; for videos, a frame near the start). Null for audio, and for a video whose thumbnail is not generated yet.
   \\"\\"\\"
   THUMBNAIL
 }
