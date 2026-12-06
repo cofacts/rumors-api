@@ -42,8 +42,13 @@ jest.mock('util/mediaManager', () => ({
   IMAGE_THUMBNAIL: 'jpg240h',
 }));
 
+jest.mock('util/videoVariants', () => ({
+  startVideoVariantJob: jest.fn(),
+}));
+
 // Imported after the mocks are declared (jest hoists jest.mock above imports).
 import mediaManager from 'util/mediaManager';
+import { startVideoVariantJob } from 'util/videoVariants';
 import {
   uploadMedia,
   uploadMediaAndWait,
@@ -139,6 +144,50 @@ describe('uploadMedia (unit)', () => {
       return { variants: [], getFile: jest.fn() };
     });
     await uploadMedia({ mediaUrl: 'http://x/a.jpg', articleType: 'IMAGE' });
+  });
+
+  it('starts generating variants once a video upload stops', async () => {
+    startVideoVariantJob.mockClear();
+    let stopUpload;
+    const videoEntry = {
+      type: 'video',
+      variants: ['original'],
+      getFile: jest.fn(() => ({ setMetadata: jest.fn() })),
+    };
+    mediaManager.insert.mockImplementation(async (opts) => {
+      stopUpload = opts.onUploadStop;
+      return videoEntry;
+    });
+
+    await uploadMedia({ mediaUrl: 'http://x/a.mp4', articleType: 'VIDEO' });
+    expect(startVideoVariantJob).not.toHaveBeenCalled();
+
+    stopUpload(null);
+    expect(startVideoVariantJob).toHaveBeenCalledWith(videoEntry);
+  });
+
+  it('does not start variant jobs for images, or when the upload failed', async () => {
+    startVideoVariantJob.mockClear();
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    const stops = [];
+    mediaManager.insert.mockImplementation(async (opts) => {
+      stops.push(opts.onUploadStop);
+      return {
+        type: opts.url.endsWith('.mp4') ? 'video' : 'image',
+        variants: ['original'],
+        getFile: jest.fn(() => ({ setMetadata: jest.fn() })),
+      };
+    });
+
+    await uploadMedia({ mediaUrl: 'http://x/a.jpg', articleType: 'IMAGE' });
+    await uploadMedia({ mediaUrl: 'http://x/a.mp4', articleType: 'VIDEO' });
+    stops[0](null);
+    stops[1](new Error('File already exists'));
+
+    expect(startVideoVariantJob).not.toHaveBeenCalled();
+    consoleError.mockRestore();
   });
 });
 

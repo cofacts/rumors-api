@@ -17,6 +17,7 @@ import mediaManager, {
   IMAGE_PREVIEW,
   IMAGE_THUMBNAIL,
 } from 'util/mediaManager';
+import { startVideoVariantJob } from 'util/videoVariants';
 
 import Connection from './interfaces/Connection';
 import Edge from './interfaces/Edge';
@@ -1066,6 +1067,11 @@ export async function uploadMedia({ mediaUrl, articleType, onUploadStop }) {
         mediaEntry.variants.forEach((variant) =>
           mediaEntry.getFile(variant).setMetadata(METADATA)
         );
+
+        // The original is now at its final path, so Transcoder can read it.
+        // Not awaited: generating variants must not hold up or fail the upload.
+        if (mediaEntry.type === MediaType.video)
+          startVideoVariantJob(mediaEntry);
       }
 
       if (onUploadStop) {
