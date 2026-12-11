@@ -29,6 +29,9 @@ import {
   getDocSimilarities,
   articleTypeQuery,
   getKnnK,
+  RELATED_ARTICLES_KNN_DEFAULT_K,
+  RELATED_ARTICLES_KNN_NUM_CANDIDATES,
+  isRelatedArticlesKnnEnabled,
 } from 'graphql/util';
 
 import client from 'util/client';
@@ -403,15 +406,16 @@ const Article = new GraphQLObjectType({
         // The article type is the query type of kNN (see DEFAULT_DOC_SIMILARITY);
         // legacy text articles may have no articleType.
         const queryType = (articleType || 'TEXT').toLowerCase();
-        // A URL-only article embeds as a URL string; see isUrlOnlyText.
         const docSimilarities =
-          filter.embedding && queryType === 'text' && isUrlOnlyText(text)
-            ? []
-            : getDocSimilarities({
+          isRelatedArticlesKnnEnabled() &&
+          // A URL-only article embeds as a URL string; see isUrlOnlyText.
+          !(filter.embedding && queryType === 'text' && isUrlOnlyText(text))
+            ? getDocSimilarities({
                 queryType,
                 embeddingFilter: filter.embedding,
-              });
-        const k = getKnnK(filter.embedding?.k);
+              })
+            : [];
+        const k = getKnnK(filter.embedding?.k, RELATED_ARTICLES_KNN_DEFAULT_K);
 
         // Read along with the media manager query below. Fetched only when kNN
         // is to run; the vectors are not in the default _source.
@@ -528,8 +532,11 @@ const Article = new GraphQLObjectType({
                         must_not: [{ ids: { values: [id] } }],
                       },
                     },
-                    name: `knn-${docType}`,
                     k,
+                    numCandidates: Math.max(
+                      RELATED_ARTICLES_KNN_NUM_CANDIDATES,
+                      2 * k
+                    ),
                   })
                 )
               );
