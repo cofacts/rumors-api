@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import 'util/catchUnhandledRejection';
 import Koa from 'koa';
 import Router from 'koa-router';
 import path from 'path';
