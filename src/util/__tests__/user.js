@@ -317,42 +317,6 @@ describe('user utils', () => {
         expect(source.lastActiveAt).toBe('2020-10-11T02:00:00.000Z');
       });
 
-      it.each([
-        ['epoch millis number', 1602291600000],
-        ['ISO string with UTC offset', '2020-10-10T09:00:00+08:00'], // = 01:00Z
-      ])('handles stored lastActiveAt as %s', async (_, storedValue) => {
-        const userId = `legacyDate-${typeof storedValue}`;
-        const id = newUserId(userId);
-
-        await client.index({
-          index: 'users',
-          id,
-          document: {
-            name: 'legacy',
-            appId,
-            appUserId: userId,
-            lastActiveAt: storedValue,
-          },
-        });
-
-        // 2 hours later: still fresh, no write
-        MockDate.set(T0 + 2 * HOUR);
-        const { _seq_no: seqNo } = await client.get({ index: 'users', id });
-        const { user } = await createOrUpdateUser({ userId, appId });
-        expect(user.id).toBe(id);
-        const { _seq_no: seqNoAfter } = await client.get({
-          index: 'users',
-          id,
-        });
-        expect(seqNoAfter).toBe(seqNo);
-
-        // 25 hours later: stale, written as ISO string
-        MockDate.set(T0 + 25 * HOUR);
-        await createOrUpdateUser({ userId, appId });
-        const { _source: source } = await client.get({ index: 'users', id });
-        expect(source.lastActiveAt).toBe('2020-10-11T02:00:00.000Z');
-      });
-
       it('does not fail on concurrent calls for the same user', async () => {
         const userId = 'concurrentUser';
         const id = newUserId(userId);

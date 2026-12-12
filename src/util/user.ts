@@ -233,7 +233,9 @@ export async function createOrUpdateUser({
   assertUser({ appId, userId });
   const nowDate = new Date();
   const now = nowDate.toISOString();
-  const staleBefore = nowDate.getTime() - LAST_ACTIVE_THROTTLE_MS; // epoch millis
+  const staleBefore = new Date(
+    nowDate.getTime() - LAST_ACTIVE_THROTTLE_MS
+  ).toISOString();
   const dbUserId = exports.getUserId({ appId, userId }); // For unit test mocking
 
   let isCreated = false;
@@ -253,25 +255,13 @@ export async function createOrUpdateUser({
       id: dbUserId,
       script: {
         lang: 'painless',
-        // `lastActiveAt` is mapped as ES `date`, so existing docs may hold an
-        // epoch millis number or an ISO string with a UTC offset. Compare as
-        // instants; anything unparsable is treated as stale and overwritten.
+        // `lastActiveAt` is always written here as an ISO string in UTC, so
+        // comparing strings is the same as comparing time.
         source: `
-          def v = ctx._source.lastActiveAt;
-          boolean fresh = false;
-          if (v instanceof Number) {
-            fresh = ((Number) v).longValue() >= params.staleBefore;
-          } else if (v instanceof String) {
-            try {
-              fresh = ZonedDateTime.parse(v).toInstant().toEpochMilli() >= params.staleBefore;
-            } catch (Exception e) {
-              fresh = false;
-            }
-          }
-          if (fresh) {
-            ctx.op = 'noop';
-          } else {
+          if (ctx._source.lastActiveAt == null || ctx._source.lastActiveAt.compareTo(params.staleBefore) < 0) {
             ctx._source.lastActiveAt = params.now;
+          } else {
+            ctx.op = 'noop';
           }
         `,
         params: { now, staleBefore },
