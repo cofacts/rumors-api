@@ -287,6 +287,53 @@ describe('user utils', () => {
       await client.delete({ index: 'users', id });
     });
 
+    it.each([
+      ['epoch millis number', 1602291600000, 1602291600000 + 2 * 3600 * 1000],
+      [
+        'ISO string with UTC offset',
+        '2020-10-10T09:00:00+08:00', // = 01:00Z
+        1602291600000 + 2 * 3600 * 1000,
+      ],
+    ])(
+      'handles stored lastActiveAt as %s',
+      async (_, storedValue, freshNowMs) => {
+        const userId = `legacyDate-${typeof storedValue}`;
+        const appId = 'TEST_BACKEND';
+        const id = getUserId({ userId, appId });
+
+        await client.index({
+          index: 'users',
+          id,
+          document: {
+            name: 'legacy',
+            appId,
+            appUserId: userId,
+            lastActiveAt: storedValue,
+          },
+        });
+
+        // 2 hours later: still fresh, no write
+        MockDate.set(freshNowMs);
+        const { _seq_no: seqNo } = await client.get({ index: 'users', id });
+        const { user } = await createOrUpdateUser({ userId, appId });
+        expect(user.id).toBe(id);
+        const { _seq_no: seqNoAfter } = await client.get({
+          index: 'users',
+          id,
+        });
+        expect(seqNoAfter).toBe(seqNo);
+
+        // 25 hours later: stale, written as ISO string
+        MockDate.set(1602291600000 + 25 * 3600 * 1000);
+        await createOrUpdateUser({ userId, appId });
+        const { _source: source } = await client.get({ index: 'users', id });
+        expect(source.lastActiveAt).toBe('2020-10-11T02:00:00.000Z');
+
+        MockDate.reset();
+        await client.delete({ index: 'users', id });
+      }
+    );
+
     it('does not fail on concurrent calls for the same user', async () => {
       const userId = 'concurrentUser';
       const appId = 'TEST_BACKEND';
