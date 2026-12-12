@@ -1,5 +1,6 @@
 import { loadFixtures, unloadFixtures } from 'util/fixtures';
 import client from 'util/client';
+import { errors } from '@elastic/elasticsearch';
 import MockDate from 'mockdate';
 import fixtures from '../__fixtures__/user';
 import rollbar from 'rollbarInstance';
@@ -258,48 +259,70 @@ describe('user utils', () => {
       rollbar.error.mockClear();
     });
 
-    it('does not rewrite lastActiveAt within a day, but still returns the user', async () => {
-      const userId = 'throttleUser';
+    describe('lastActiveAt throttle', () => {
       const appId = 'TEST_BACKEND';
-      const id = getUserId({ userId, appId });
+      const T0 = 1602291600000; // 2020-10-10T01:00:00Z
+      const HOUR = 60 * 60 * 1000;
+      const createdIds = [];
 
-      MockDate.set(1602291600000); // 2020-10-10T01:00:00Z
-      await createOrUpdateUser({ userId, appId });
-      const { _seq_no: seqNo } = await client.get({ index: 'users', id });
-
-      // 23 hours later
-      MockDate.set(1602291600000 + 23 * 60 * 60 * 1000);
-      const { user, isCreated } = await createOrUpdateUser({ userId, appId });
-
-      expect(isCreated).toBe(false);
-      expect(user.id).toBe(id);
-      expect(user.lastActiveAt).toBe('2020-10-10T01:00:00.000Z');
-      const { _seq_no: seqNoAfter } = await client.get({ index: 'users', id });
-      expect(seqNoAfter).toBe(seqNo);
-
-      // 25 hours later
-      MockDate.set(1602291600000 + 25 * 60 * 60 * 1000);
-      await createOrUpdateUser({ userId, appId });
-      const { _source: source } = await client.get({ index: 'users', id });
-      expect(source.lastActiveAt).toBe('2020-10-11T02:00:00.000Z');
-
-      MockDate.reset();
-      await client.delete({ index: 'users', id });
-    });
-
-    it.each([
-      ['epoch millis number', 1602291600000, 1602291600000 + 2 * 3600 * 1000],
-      [
-        'ISO string with UTC offset',
-        '2020-10-10T09:00:00+08:00', // = 01:00Z
-        1602291600000 + 2 * 3600 * 1000,
-      ],
-    ])(
-      'handles stored lastActiveAt as %s',
-      async (_, storedValue, freshNowMs) => {
-        const userId = `legacyDate-${typeof storedValue}`;
-        const appId = 'TEST_BACKEND';
+      const newUserId = (userId) => {
         const id = getUserId({ userId, appId });
+        createdIds.push(id);
+        return id;
+      };
+
+      afterEach(async () => {
+        MockDate.reset();
+        await Promise.all(
+          createdIds
+            .splice(0)
+            .map((id) =>
+              client.delete({ index: 'users', id }, { ignore: [404] })
+            )
+        );
+      });
+
+      it('does not rewrite lastActiveAt within a day, but still returns the user', async () => {
+        const userId = 'throttleUser';
+        const id = newUserId(userId);
+
+        MockDate.set(T0);
+        await createOrUpdateUser({ userId, appId });
+        const { _seq_no: seqNo } = await client.get({ index: 'users', id });
+
+        // 23 hours later. A noop update still returns the doc, so no extra GET.
+        MockDate.set(T0 + 23 * HOUR);
+        const getSpy = jest.spyOn(client, 'get');
+        let result;
+        try {
+          result = await createOrUpdateUser({ userId, appId });
+          expect(getSpy).not.toHaveBeenCalled();
+        } finally {
+          getSpy.mockRestore();
+        }
+
+        expect(result.isCreated).toBe(false);
+        expect(result.user.id).toBe(id);
+        expect(result.user.lastActiveAt).toBe('2020-10-10T01:00:00.000Z');
+        const { _seq_no: seqNoAfter } = await client.get({
+          index: 'users',
+          id,
+        });
+        expect(seqNoAfter).toBe(seqNo);
+
+        // 25 hours later
+        MockDate.set(T0 + 25 * HOUR);
+        await createOrUpdateUser({ userId, appId });
+        const { _source: source } = await client.get({ index: 'users', id });
+        expect(source.lastActiveAt).toBe('2020-10-11T02:00:00.000Z');
+      });
+
+      it.each([
+        ['epoch millis number', 1602291600000],
+        ['ISO string with UTC offset', '2020-10-10T09:00:00+08:00'], // = 01:00Z
+      ])('handles stored lastActiveAt as %s', async (_, storedValue) => {
+        const userId = `legacyDate-${typeof storedValue}`;
+        const id = newUserId(userId);
 
         await client.index({
           index: 'users',
@@ -313,7 +336,7 @@ describe('user utils', () => {
         });
 
         // 2 hours later: still fresh, no write
-        MockDate.set(freshNowMs);
+        MockDate.set(T0 + 2 * HOUR);
         const { _seq_no: seqNo } = await client.get({ index: 'users', id });
         const { user } = await createOrUpdateUser({ userId, appId });
         expect(user.id).toBe(id);
@@ -324,33 +347,88 @@ describe('user utils', () => {
         expect(seqNoAfter).toBe(seqNo);
 
         // 25 hours later: stale, written as ISO string
-        MockDate.set(1602291600000 + 25 * 3600 * 1000);
+        MockDate.set(T0 + 25 * HOUR);
         await createOrUpdateUser({ userId, appId });
         const { _source: source } = await client.get({ index: 'users', id });
         expect(source.lastActiveAt).toBe('2020-10-11T02:00:00.000Z');
+      });
 
-        MockDate.reset();
-        await client.delete({ index: 'users', id });
-      }
-    );
+      it('does not fail on concurrent calls for the same user', async () => {
+        const userId = 'concurrentUser';
+        const id = newUserId(userId);
 
-    it('does not fail on concurrent calls for the same user', async () => {
-      const userId = 'concurrentUser';
-      const appId = 'TEST_BACKEND';
-      const id = getUserId({ userId, appId });
+        // Make the existing doc stale so that every call tries to write
+        MockDate.set(T0);
+        await createOrUpdateUser({ userId, appId });
 
-      // Make the existing doc stale so that every call tries to write
-      MockDate.set(1602291600000);
-      await createOrUpdateUser({ userId, appId });
-      MockDate.set(1602291600000 + 48 * 60 * 60 * 1000);
+        // Each call needs a distinct `now`; otherwise all updates carry the
+        // same doc and ES turns all but the first into noops (detect_noop),
+        // so nothing would conflict even without the fix.
+        const base = T0 + 48 * HOUR;
+        const calls = Array.from({ length: 10 }, (_, i) => {
+          MockDate.set(base + i);
+          return createOrUpdateUser({ userId, appId });
+        });
+        const results = await Promise.all(calls);
 
-      const results = await Promise.all(
-        Array.from({ length: 10 }, () => createOrUpdateUser({ userId, appId }))
-      );
-      results.forEach(({ user }) => expect(user.id).toBe(id));
+        results.forEach(({ user }) => expect(user.id).toBe(id));
+      });
 
-      MockDate.reset();
-      await client.delete({ index: 'users', id });
+      it('falls back to reading the user when update hits a version conflict', async () => {
+        const userId = 'conflictUser';
+        const id = newUserId(userId);
+
+        MockDate.set(T0);
+        await createOrUpdateUser({ userId, appId });
+
+        MockDate.set(T0 + 48 * HOUR);
+        const conflict = new errors.ResponseError({
+          statusCode: 409,
+          body: { error: { type: 'version_conflict_engine_exception' } },
+          headers: {},
+          warnings: null,
+          meta: {},
+        });
+        const updateSpy = jest
+          .spyOn(client, 'update')
+          .mockRejectedValueOnce(conflict);
+        const getSpy = jest.spyOn(client, 'get');
+        const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+
+        try {
+          const { user, isCreated } = await createOrUpdateUser({
+            userId,
+            appId,
+          });
+
+          expect(updateSpy).toHaveBeenCalledTimes(1);
+          expect(getSpy).toHaveBeenCalledTimes(1);
+          expect(logSpy).toHaveBeenCalledWith(
+            expect.stringContaining('version conflict')
+          );
+          expect(isCreated).toBe(false);
+          expect(user.id).toBe(id);
+          // The conflicting write was skipped
+          expect(user.lastActiveAt).toBe('2020-10-10T01:00:00.000Z');
+        } finally {
+          updateSpy.mockRestore();
+          getSpy.mockRestore();
+          logSpy.mockRestore();
+        }
+      });
+
+      it('rethrows errors other than version conflict', async () => {
+        const updateSpy = jest
+          .spyOn(client, 'update')
+          .mockRejectedValueOnce(new Error('boom'));
+        try {
+          await expect(
+            createOrUpdateUser({ userId: 'errUser', appId })
+          ).rejects.toThrow('boom');
+        } finally {
+          updateSpy.mockRestore();
+        }
+      });
     });
 
     it('logs error if collision occurs', async () => {

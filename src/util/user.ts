@@ -213,6 +213,11 @@ export const convertAppUserIdToUserId = ({
 /**
  * Index backend user if not existed, and record the last active time as now.
  *
+ * `lastActiveAt` is throttled: it is written at most once per day for each
+ * user, and the write is skipped if it conflicts with another concurrent
+ * request from the same user. Thus the returned `user.lastActiveAt` can be up
+ * to a day old.
+ *
  * @param userId - either appUserID given by an backend app or userId for frontend users
  * @param appId - app ID
  *
@@ -294,7 +299,8 @@ export async function createOrUpdateUser({
     );
   }
 
-  // Noop updates or conflicts: no source from the update, read the doc instead.
+  // A noop update still returns the doc (`get`). Only a version conflict leaves
+  // us without the source, in which case read the doc instead.
   if (!userFound?._source) {
     const res = await client.get({ index: 'users', id: dbUserId });
     userFound = { _source: res._source, found: res.found };
