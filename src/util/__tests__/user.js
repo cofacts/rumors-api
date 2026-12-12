@@ -258,6 +258,54 @@ describe('user utils', () => {
       rollbar.error.mockClear();
     });
 
+    it('does not rewrite lastActiveAt within a day, but still returns the user', async () => {
+      const userId = 'throttleUser';
+      const appId = 'TEST_BACKEND';
+      const id = getUserId({ userId, appId });
+
+      MockDate.set(1602291600000); // 2020-10-10T01:00:00Z
+      await createOrUpdateUser({ userId, appId });
+      const { _seq_no: seqNo } = await client.get({ index: 'users', id });
+
+      // 23 hours later
+      MockDate.set(1602291600000 + 23 * 60 * 60 * 1000);
+      const { user, isCreated } = await createOrUpdateUser({ userId, appId });
+
+      expect(isCreated).toBe(false);
+      expect(user.id).toBe(id);
+      expect(user.lastActiveAt).toBe('2020-10-10T01:00:00.000Z');
+      const { _seq_no: seqNoAfter } = await client.get({ index: 'users', id });
+      expect(seqNoAfter).toBe(seqNo);
+
+      // 25 hours later
+      MockDate.set(1602291600000 + 25 * 60 * 60 * 1000);
+      await createOrUpdateUser({ userId, appId });
+      const { _source: source } = await client.get({ index: 'users', id });
+      expect(source.lastActiveAt).toBe('2020-10-11T02:00:00.000Z');
+
+      MockDate.reset();
+      await client.delete({ index: 'users', id });
+    });
+
+    it('does not fail on concurrent calls for the same user', async () => {
+      const userId = 'concurrentUser';
+      const appId = 'TEST_BACKEND';
+      const id = getUserId({ userId, appId });
+
+      // Make the existing doc stale so that every call tries to write
+      MockDate.set(1602291600000);
+      await createOrUpdateUser({ userId, appId });
+      MockDate.set(1602291600000 + 48 * 60 * 60 * 1000);
+
+      const results = await Promise.all(
+        Array.from({ length: 10 }, () => createOrUpdateUser({ userId, appId }))
+      );
+      results.forEach(({ user }) => expect(user.id).toBe(id));
+
+      MockDate.reset();
+      await client.delete({ index: 'users', id });
+    });
+
     it('logs error if collision occurs', async () => {
       MockDate.set(1602291600000);
 

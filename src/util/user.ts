@@ -13,6 +13,7 @@ import {
   bustPoses,
 } from 'util/openPeepsOptions';
 import { sample, random } from 'lodash';
+import { errors } from '@elastic/elasticsearch';
 import client, { processMeta } from 'util/client';
 import rollbar from 'rollbarInstance';
 import crypto from 'crypto';
@@ -23,6 +24,9 @@ type UserInContext = User & {
   /** Filled by createOrUpdateUsear */
   appId: string;
 };
+
+/** lastActiveAt is written at most once per this period for each user. */
+const LAST_ACTIVE_THROTTLE_MS = 24 * 60 * 60 * 1000;
 
 type UserAppIdPair = {
   userId: string;
@@ -222,28 +226,69 @@ export async function createOrUpdateUser({
   isCreated: boolean;
 }> {
   assertUser({ appId, userId });
-  const now = new Date().toISOString();
+  const nowDate = new Date();
+  const now = nowDate.toISOString();
+  const staleBefore = new Date(
+    nowDate.getTime() - LAST_ACTIVE_THROTTLE_MS
+  ).toISOString();
   const dbUserId = exports.getUserId({ appId, userId }); // For unit test mocking
-  const { result, get: userFound } = await client.update({
-    index: 'users',
-    id: dbUserId,
-    doc: {
-      lastActiveAt: now,
-    },
-    upsert: {
-      name: exports.generatePseudonym(),
-      avatarType: AvatarTypes.OpenPeeps,
-      avatarData: JSON.stringify(exports.generateOpenPeepsAvatar()),
-      appId,
-      appUserId: userId,
-      createdAt: now,
-      updatedAt: now,
-      lastActiveAt: now,
-    },
-    _source: true,
-  });
 
-  const isCreated = result === 'created';
+  let isCreated = false;
+  let userFound:
+    | { _source?: unknown; found?: boolean; fields?: object }
+    | undefined;
+
+  try {
+    // This update also serves as the read of the user doc (`_source: true`).
+    //
+    // `lastActiveAt` is only written when it is older than the throttle window;
+    // otherwise the script turns the update into a noop, which does not touch
+    // the doc's _seq_no. This avoids a write on every request, and makes
+    // concurrent requests from the same user unlikely to conflict.
+    const res = await client.update({
+      index: 'users',
+      id: dbUserId,
+      script: {
+        lang: 'painless',
+        // ISO 8601 strings in the same format are ordered lexicographically
+        source: `
+          if (ctx._source.lastActiveAt == null || ctx._source.lastActiveAt.compareTo(params.staleBefore) < 0) {
+            ctx._source.lastActiveAt = params.now;
+          } else {
+            ctx.op = 'noop';
+          }
+        `,
+        params: { now, staleBefore },
+      },
+      upsert: {
+        name: exports.generatePseudonym(),
+        avatarType: AvatarTypes.OpenPeeps,
+        avatarData: JSON.stringify(exports.generateOpenPeepsAvatar()),
+        appId,
+        appUserId: userId,
+        createdAt: now,
+        updatedAt: now,
+        lastActiveAt: now,
+      },
+      _source: true,
+    });
+    isCreated = res.result === 'created';
+    userFound = res.get;
+  } catch (e) {
+    // Another request is updating the same user doc at the same time.
+    // `lastActiveAt` is only a hint, so it's fine to not record it here.
+    if (!(e instanceof errors.ResponseError && e.statusCode === 409)) throw e;
+    console.log(
+      `[createOrUpdateUser] version conflict on ${dbUserId}, skip updating lastActiveAt`
+    );
+  }
+
+  // Noop updates or conflicts: no source from the update, read the doc instead.
+  if (!userFound?._source) {
+    const res = await client.get({ index: 'users', id: dbUserId });
+    userFound = { _source: res._source, found: res.found };
+  }
+
   const user = processMeta<User>({
     _id: dbUserId,
     _source: userFound?._source as User,
