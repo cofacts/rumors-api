@@ -34,7 +34,9 @@ export default {
           type: ReplyEmbeddingFilterInput,
           description:
             'Opt-in hybrid search with `moreLikeThis`; pass `{}` for the default threshold. ' +
-            'The query text embedding is only created when logged in. Omit for BM25-only (default).',
+            'The query text embedding is only created when logged in. A `moreLikeThis` text that is ' +
+            'nothing but URLs gets no kNN, since its embedding only matches other links. ' +
+            'Omit for BM25-only (default).',
         },
         type: {
           type: ReplyTypeEnum,

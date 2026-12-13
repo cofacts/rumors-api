@@ -17,7 +17,8 @@ const URL_ONLY_MAX_REMAINING_CHARS = 10;
  * same shape (YouTube, FB reels) score 0.98+ against each other whatever they
  * link to, so kNN on it finds unrelated links. Searches skip kNN for these and
  * rely on BM25, which also matches the hyperlinks' titles and summaries.
- * Ref: the 2026-10-08 staging report of cofacts/rumors-api#388 (observation 2).
+ * Ref: observation 2 of the 2026-10-08 staging embedding report, summarised in
+ * https://github.com/cofacts/kb/blob/main/src/meetings/2026/20261013.md#vector-search
  */
 export default function isUrlOnlyText(
   text: string | null | undefined

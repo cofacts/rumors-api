@@ -332,7 +332,8 @@ const Article = new GraphQLObjectType({
               description:
                 "Opt-in hybrid search; pass `{}` for the default thresholds. This article's stored " +
                 'embeddings are the kNN query, and its article type is the query type. ' +
-                'Articles that have no embeddings yet get the text and media similarity only.',
+                'Articles that have no embeddings yet, and TEXT articles that are nothing but URLs, ' +
+                'get the text and media similarity only.',
             },
           }),
         },
