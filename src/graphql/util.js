@@ -828,32 +828,7 @@ export async function getAIResponse({ type, docId }) {
   //
   //
   for (;;) {
-    // Count loading responses created within 1 min *before* looking for a
-    // successful one: a loading response that turns SUCCESS in between is then
-    // either counted here (and found below) or found below, never missed.
-    //
-    const { count } = await client.count({
-      index: 'airesponses',
-      query: {
-        bool: {
-          must: [
-            { term: { type } },
-            { term: { docId } },
-            { term: { status: 'LOADING' } },
-            {
-              // loading document created within 1 min
-              range: {
-                createdAt: {
-                  gte: 'now-1m',
-                },
-              },
-            },
-          ],
-        },
-      },
-    });
-
-    // Then find the latest successful airesponse. Return if found.
+    // First, find latest successful airesponse. Return if found.
     //
     const {
       hits: {
@@ -882,6 +857,29 @@ export async function getAIResponse({ type, docId }) {
         ...successfulAiResponse._source,
       };
     }
+
+    // If no successful AI responses, find loading responses created within 1 min.
+    //
+    const { count } = await client.count({
+      index: 'airesponses',
+      query: {
+        bool: {
+          must: [
+            { term: { type } },
+            { term: { docId } },
+            { term: { status: 'LOADING' } },
+            {
+              // loading document created within 1 min
+              range: {
+                createdAt: {
+                  gte: 'now-1m',
+                },
+              },
+            },
+          ],
+        },
+      },
+    });
 
     // No AI response available now, break the loop
     //
