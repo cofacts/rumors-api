@@ -5,10 +5,48 @@ import langfuse from 'util/langfuse';
 import client from 'util/client';
 
 import {
+  getAIResponse,
   createTranscript,
   uploadMediaAndWait,
   getRangeFieldParamFromArithmeticExpression,
 } from '../util';
+
+describe('getAIResponse', () => {
+  const docId = 'get-ai-response-test';
+  const ids = ['success-old', 'loading-new', 'error-new', 'loading-stale'];
+  const index = (id, status, createdAt) =>
+    client.index({
+      index: 'airesponses',
+      id,
+      document: { docId, type: 'AI_REPLY', status, createdAt },
+      refresh: 'true',
+    });
+
+  afterEach(async () => {
+    await client.deleteByQuery({
+      index: 'airesponses',
+      query: { ids: { values: ids } },
+      refresh: true,
+    });
+  });
+
+  it('returns SUCCESS even if a newer LOADING response exists', async () => {
+    await index('success-old', 'SUCCESS', new Date(Date.now() - 30_000));
+    await index('loading-new', 'LOADING', new Date());
+
+    expect(await getAIResponse({ type: 'AI_REPLY', docId })).toMatchObject({
+      id: 'success-old',
+      status: 'SUCCESS',
+    });
+  });
+
+  it('ignores ERROR and stale LOADING responses', async () => {
+    await index('error-new', 'ERROR', new Date());
+    await index('loading-stale', 'LOADING', new Date(Date.now() - 120_000));
+
+    expect(await getAIResponse({ type: 'AI_REPLY', docId })).toBe(null);
+  });
+});
 
 describe('getRangeFieldParamFromArithmeticExpression', () => {
   it('processes complex range queries', () => {

@@ -840,7 +840,7 @@ export async function getAIResponse({ type, docId }) {
       index: 'airesponses',
       query: {
         bool: {
-          must: [{ term: { type } }, { term: { docId } }],
+          filter: [{ term: { type } }, { term: { docId } }],
           should: [
             { term: { status: 'SUCCESS' } },
             {
