@@ -215,18 +215,13 @@ describe('CreateAIReply', () => {
     await delayForMs(2000);
     expect(isAIReplyPromiseResolved).toBe(false);
 
-    // Simulate that another process finishes the AI reply. Index a separate
-    // SUCCESS doc instead of flipping 'loading' itself: getAIResponse looks for
-    // SUCCESS and then counts LOADING in two queries, and a flip landing between
-    // them is seen by neither, which made this test flaky.
+    // Simulate that the AI reply turns "SUCCESS" by another process
     //
-    await client.index({
+    await client.update({
       index: 'airesponses',
-      id: 'loading-done',
-      document: {
-        ...fixtures['/airesponses/doc/loading'],
+      id: 'loading',
+      doc: {
         status: 'SUCCESS',
-        createdAt: new Date(),
         updatedAt: new Date(),
       },
       refresh: 'true',
@@ -238,7 +233,7 @@ describe('CreateAIReply', () => {
       Object {
         "data": Object {
           "CreateAIReply": Object {
-            "id": "loading-done",
+            "id": "loading",
             "status": "SUCCESS",
           },
         },
@@ -246,11 +241,6 @@ describe('CreateAIReply', () => {
     `);
 
     // Cleanup
-    await client.delete({
-      index: 'airesponses',
-      id: 'loading-done',
-      refresh: 'true',
-    });
     await resetFrom(fixtures, '/airesponses/doc/loading');
   });
 
