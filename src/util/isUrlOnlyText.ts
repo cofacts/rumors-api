@@ -4,14 +4,8 @@ import urlRegex from 'url-regex-safe';
 const URL_REGEX = urlRegex({ strict: true });
 
 /**
- * Below this many letters and digits left after removing URLs, a text is
- * treated as URL-only. Covers a bare link plus a word or two such as "轉傳" or
- * "這是真的嗎".
- */
-const URL_ONLY_MAX_REMAINING_CHARS = 10;
-
-/**
- * Whether the text is (almost) nothing but URLs.
+ * Whether the text is nothing but URLs: no letters or digits are left once
+ * they are removed. Any words besides the links, even "轉傳", make it text.
  *
  * The embedding of such a text is the embedding of the URL string: links of the
  * same shape (YouTube, FB reels) score 0.98+ against each other whatever they
@@ -37,6 +31,5 @@ export default function isUrlOnlyText(
   });
   if (!hasUrl) return false;
 
-  const meaningful = remaining.match(/[\p{L}\p{N}]/gu) || [];
-  return meaningful.length < URL_ONLY_MAX_REMAINING_CHARS;
+  return !/[\p{L}\p{N}]/u.test(remaining);
 }

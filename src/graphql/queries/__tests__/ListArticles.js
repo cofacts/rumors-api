@@ -1359,7 +1359,7 @@ describe('ListArticles kNN retriever', () => {
       {},
       {
         filter: {
-          moreLikeThis: { like: 'https://youtu.be/QoJeDjBfVFE?si=0waZA 轉傳' },
+          moreLikeThis: { like: 'https://youtu.be/QoJeDjBfVFE?si=0waZA' },
           embedding: emb(0.6),
         },
       },

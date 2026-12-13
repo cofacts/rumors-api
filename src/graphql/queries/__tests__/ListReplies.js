@@ -649,7 +649,7 @@ describe('ListReplies kNN with BM25', () => {
 });
 
 describe('ListReplies kNN with a URL-only query', () => {
-  const like = 'https://youtu.be/QoJeDjBfVFE?si=0waZA 轉傳';
+  const like = 'https://youtu.be/QoJeDjBfVFE?si=0waZA';
   const context = {
     user: { id: 'u', appId: 'a' },
     userId: 'u',
