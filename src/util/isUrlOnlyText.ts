@@ -21,13 +21,12 @@ export default function isUrlOnlyText(
 
   let hasUrl = false;
   // Each match is replaced where it is, so a URL that is a prefix of another
-  // does not leave part of the other behind. The regex takes any non-space
-  // after the host, so text glued right after a link (common in forwarded
-  // messages, e.g. "https://x.com/a看完記得分享") ends up in the match; only the
-  // ASCII part of a match is the URL, the rest still counts as text.
-  const remaining = text.replace(URL_REGEX, (match) => {
+  // does not leave part of the other behind. A whole match counts as URL, as in
+  // scrapUrls, which sends it to url-resolver as is: a CJK title in the path
+  // (zh.wikipedia.org/wiki/臺灣) and text glued right after a link alike.
+  const remaining = text.replace(URL_REGEX, () => {
     hasUrl = true;
-    return ' ' + match.replace(/^[\x21-\x7e]+/, '');
+    return ' ';
   });
   if (!hasUrl) return false;
 

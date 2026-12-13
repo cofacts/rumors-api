@@ -25,15 +25,12 @@ describe('isUrlOnlyText', () => {
     ).toBe(true);
   });
 
-  it('counts text glued right after a link as text', () => {
+  it('counts a whole match as URL, as scrapUrls does', () => {
+    expect(isUrlOnlyText('https://zh.wikipedia.org/wiki/臺灣')).toBe(true);
     expect(
-      isUrlOnlyText(
-        'https://example.com/a。這是真的嗎？請大家幫忙轉傳給更多人知道'
-      )
-    ).toBe(false);
-    expect(
-      isUrlOnlyText('https://youtu.be/abc看完記得分享給家人朋友這是真的')
-    ).toBe(false);
+      isUrlOnlyText('https://zh.wikipedia.org/wiki/%E8%87%BA%E7%81%A3')
+    ).toBe(true);
+    expect(isUrlOnlyText('https://youtu.be/abc看完記得分享')).toBe(true);
   });
 
   it('is false for text without links, or with any words besides them', () => {
