@@ -2,13 +2,16 @@ import rollbar from 'rollbarInstance';
 import {
   createVideoVariantJob,
   startVideoVariantJob,
+  getVideoVariantJob,
   VIDEO_VARIANT_JOB_CONFIG,
 } from '../videoVariants';
 
 const mockCreateJob = jest.fn();
+const mockGetJob = jest.fn();
 jest.mock('@google-cloud/video-transcoder', () => ({
   TranscoderServiceClient: jest.fn().mockImplementation(() => ({
     createJob: mockCreateJob,
+    getJob: mockGetJob,
     getProjectId: jest.fn().mockResolvedValue('key-project'),
     locationPath: (project, location) =>
       `projects/${project}/locations/${location}`,
@@ -75,6 +78,14 @@ describe('createVideoVariantJob', () => {
     });
   });
 
+  it('queues the job in batch mode when asked', async () => {
+    await createVideoVariantJob(videoEntry(), { batch: true });
+
+    expect(mockCreateJob.mock.calls[0][0].job.mode).toBe(
+      'PROCESSING_MODE_BATCH'
+    );
+  });
+
   it("uses the credentials' project and TRANSCODER_LOCATION when set", async () => {
     process.env.TRANSCODER_LOCATION = 'us-central1';
 
@@ -137,5 +148,17 @@ describe('startVideoVariantJob', () => {
     );
     expect(consoleError).toHaveBeenCalled();
     consoleError.mockRestore();
+  });
+});
+
+describe('getVideoVariantJob', () => {
+  it('returns the job by its name', async () => {
+    mockGetJob.mockResolvedValue([{ name: 'jobs/job-1', state: 'SUCCEEDED' }]);
+
+    expect(await getVideoVariantJob('jobs/job-1')).toEqual({
+      name: 'jobs/job-1',
+      state: 'SUCCEEDED',
+    });
+    expect(mockGetJob).toHaveBeenCalledWith({ name: 'jobs/job-1' });
   });
 });

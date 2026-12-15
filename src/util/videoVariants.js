@@ -7,6 +7,8 @@ export const VIDEO_VARIANTS = [VIDEO_THUMBNAIL, VIDEO_PREVIEW];
 
 const DEFAULT_TRANSCODER_LOCATION = 'asia-east1';
 
+/** @typedef {import('@google-cloud/video-transcoder').protos.google.cloud.video.transcoder.v1.IJob} TranscoderJob */
+
 /**
  * Job config: a small H.264 stream to satisfy Transcoder, and two sprite sheets that become
  * the variants. A job must output at least one video stream, so each job also writes
@@ -69,9 +71,14 @@ function toGsUri(file) {
  * Does nothing when no variant is missing.
  *
  * @param {import('@cofacts/media-manager').MediaEntry} mediaEntry - a VIDEO media entry
- * @returns {Promise<object | null>} the created job, or null when nothing was missing
+ * @param {{ batch?: boolean }} [options] - `batch` queues the job in batch mode, which
+ *   accepts many more queued jobs than interactive mode and is meant for backfills
+ * @returns {Promise<TranscoderJob | null>} the created job, or null when nothing was missing
  */
-export async function createVideoVariantJob(mediaEntry) {
+export async function createVideoVariantJob(
+  mediaEntry,
+  { batch = false } = {}
+) {
   if (VIDEO_VARIANTS.every((v) => mediaEntry.variants.includes(v))) return null;
 
   const client = getTranscoderClient();
@@ -87,9 +94,19 @@ export async function createVideoVariantJob(mediaEntry) {
       inputUri,
       outputUri: inputUri.replace(/original$/, ''),
       config: VIDEO_VARIANT_JOB_CONFIG,
+      ...(batch ? { mode: 'PROCESSING_MODE_BATCH' } : {}),
     },
   });
 
+  return job;
+}
+
+/**
+ * @param {string} name - the job's resource name, as createVideoVariantJob returned it
+ * @returns {Promise<TranscoderJob>} the job, with its current `state` and `error`
+ */
+export async function getVideoVariantJob(name) {
+  const [job] = await getTranscoderClient().getJob({ name });
   return job;
 }
 
