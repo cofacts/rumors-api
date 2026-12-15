@@ -1,26 +1,18 @@
 import { TranscoderServiceClient } from '@google-cloud/video-transcoder';
-import mediaManager, {
-  VIDEO_THUMBNAIL,
-  VIDEO_PREVIEW,
-} from 'util/mediaManager';
+import { VIDEO_THUMBNAIL, VIDEO_PREVIEW } from 'util/mediaManager';
 import rollbar from 'rollbarInstance';
 
 /** The VIDEO variants that a Transcoder job produces. */
 export const VIDEO_VARIANTS = [VIDEO_THUMBNAIL, VIDEO_PREVIEW];
 
-/**
- * A Transcoder job must output at least one video stream, so each job also writes this mp4.
- * It is not a variant; delete it once the job has succeeded.
- */
-export const VIDEO_DISCARD_FILE = 'discard.mp4';
-
 const DEFAULT_TRANSCODER_LOCATION = 'asia-east1';
 
 /**
  * Job config: a small H.264 stream to satisfy Transcoder, and two sprite sheets that become
- * the variants. Only heights are given, so Transcoder keeps the aspect ratio, and nothing
- * needs to be probed before the job is created. No audio stream is declared, so videos
- * without sound work too.
+ * the variants. A job must output at least one video stream, so each job also writes
+ * `discard.mp4` next to the variants; it is not a variant. Only heights are given, so
+ * Transcoder keeps the aspect ratio, and nothing needs to be probed before the job is
+ * created. No audio stream is declared, so videos without sound work too.
  */
 export const VIDEO_VARIANT_JOB_CONFIG = {
   elementaryStreams: [
@@ -73,27 +65,8 @@ function toGsUri(file) {
 }
 
 /**
- * The job record of a media entry: `variant-jobs/video/<hash>.json` next to the media
- * folders, not inside `video/<hash>/`, so that media-manager does not list it as a variant.
- *
- * @param {string} id - media entry ID (the article's attachmentHash)
- * @returns {import('@google-cloud/storage').File}
- */
-export function getVideoVariantJobRecordFile(id) {
-  const original = mediaManager.getFile(id);
-  const recordName = original.name.replace(
-    /video\/(.+)\/original$/,
-    'variant-jobs/video/$1.json'
-  );
-  if (recordName === original.name) {
-    throw new Error(`Media entry ${id} is not a video`);
-  }
-  return original.bucket.file(recordName);
-}
-
-/**
- * Creates a Transcoder job that writes the missing VIDEO variants next to the original,
- * and saves its job record. Does nothing when no variant is missing.
+ * Creates a Transcoder job that writes the missing VIDEO variants next to the original.
+ * Does nothing when no variant is missing.
  *
  * @param {import('@cofacts/media-manager').MediaEntry} mediaEntry - a VIDEO media entry
  * @returns {Promise<object | null>} the created job, or null when nothing was missing
@@ -116,15 +89,6 @@ export async function createVideoVariantJob(mediaEntry) {
       config: VIDEO_VARIANT_JOB_CONFIG,
     },
   });
-
-  await getVideoVariantJobRecordFile(mediaEntry.id).save(
-    JSON.stringify({
-      name: job.name,
-      createdAt: new Date().toISOString(),
-      state: job.state,
-    }),
-    { contentType: 'application/json', resumable: false }
-  );
 
   return job;
 }

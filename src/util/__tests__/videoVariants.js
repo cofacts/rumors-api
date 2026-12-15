@@ -1,9 +1,7 @@
-import mediaManager from 'util/mediaManager';
 import rollbar from 'rollbarInstance';
 import {
   createVideoVariantJob,
   startVideoVariantJob,
-  getVideoVariantJobRecordFile,
   VIDEO_VARIANT_JOB_CONFIG,
 } from '../videoVariants';
 
@@ -21,14 +19,9 @@ jest.mock('util/mediaManager', () => ({
   __esModule: true,
   VIDEO_THUMBNAIL: 'jpg240h0000000000.jpeg',
   VIDEO_PREVIEW: 'sprite180h0000000000.jpeg',
-  default: { getFile: jest.fn() },
 }));
 
-const mockSave = jest.fn();
-const bucket = {
-  name: 'test-bucket',
-  file: jest.fn(() => ({ save: mockSave })),
-};
+const bucket = { name: 'test-bucket' };
 
 /** A media entry as media-manager returns it after uploading a video */
 function videoEntry(variants = ['original']) {
@@ -52,10 +45,6 @@ beforeEach(() => {
     savedEnv[key] = process.env[key];
     delete process.env[key];
   });
-  mediaManager.getFile.mockReturnValue({
-    bucket,
-    name: 'media/video/abc/def/original',
-  });
   mockCreateJob.mockResolvedValue([
     { name: 'projects/p/locations/asia-east1/jobs/job-1', state: 'PENDING' },
   ]);
@@ -67,25 +56,6 @@ afterEach(() => {
     else process.env[key] = savedEnv[key];
   });
   jest.clearAllMocks();
-});
-
-describe('getVideoVariantJobRecordFile', () => {
-  it('keeps the record next to the media folders, not inside the entry', () => {
-    getVideoVariantJobRecordFile('video-hash');
-    expect(bucket.file).toHaveBeenCalledWith(
-      'media/variant-jobs/video/abc/def.json'
-    );
-  });
-
-  it('refuses a media entry that is not a video', () => {
-    mediaManager.getFile.mockReturnValueOnce({
-      bucket,
-      name: 'media/image/abc/original',
-    });
-    expect(() => getVideoVariantJobRecordFile('image-hash')).toThrow(
-      'not a video'
-    );
-  });
 });
 
 describe('createVideoVariantJob', () => {
@@ -102,13 +72,6 @@ describe('createVideoVariantJob', () => {
         outputUri: 'gs://test-bucket/media/video/abc/def/',
         config: VIDEO_VARIANT_JOB_CONFIG,
       },
-    });
-    expect(bucket.file).toHaveBeenCalledWith(
-      'media/variant-jobs/video/abc/def.json'
-    );
-    expect(JSON.parse(mockSave.mock.calls[0][0])).toMatchObject({
-      name: 'projects/p/locations/asia-east1/jobs/job-1',
-      state: 'PENDING',
     });
   });
 
@@ -133,7 +96,6 @@ describe('createVideoVariantJob', () => {
 
     expect(job).toBe(null);
     expect(mockCreateJob).not.toHaveBeenCalled();
-    expect(mockSave).not.toHaveBeenCalled();
   });
 
   it('produces the sprite sheets named as the VIDEO variants', () => {
