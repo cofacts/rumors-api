@@ -266,6 +266,40 @@ Suitable for the scenario when the existing AI reply is not appropriate.
 $ node build/scripts/genAIReply.js -a <articleId> --temperature=1
 ```
 
+### Generate the thumbnail and preview of VIDEO articles
+
+New uploads get their variants from a Transcoder job started on upload (`VIDEO_VARIANT_JOBS_ENABLED`). This script fills in the rest: videos stored before that, and uploads whose job could not be created (reported to Rollbar). It only creates jobs for videos missing a variant, so it can be stopped and rerun at any time.
+
+It needs, besides the DB in `.env`:
+- `GCS_BUCKET_NAME`, `GCS_MEDIA_FOLDER` and `GCS_CREDENTIALS` of the target environment. The credentials must be able to read, write and delete objects in the bucket.
+- Credentials that can create and read Transcoder jobs (`roles/transcoder.admin`), through `GOOGLE_APPLICATION_CREDENTIALS`, plus `TRANSCODER_LOCATION` if not `asia-east1`.
+
+```
+# See what it would do, without creating, saving or deleting anything
+$ node build/scripts/migrations/ensureVideoVariants.js --dry-run --limit 50
+
+# Try a small batch, then check the results and a few variants on GCS
+$ node build/scripts/migrations/ensureVideoVariants.js --limit 50
+
+# Run it on everything
+$ node build/scripts/migrations/ensureVideoVariants.js
+
+# Only the articles whose result was `error` in an earlier run
+$ node build/scripts/migrations/ensureVideoVariants.js --rerun ensure-video-variants-<time>.jsonl
+
+# ...and also those whose job failed, with a new job
+$ node build/scripts/migrations/ensureVideoVariants.js --rerun ensure-video-variants-<time>.jsonl --retry-failed
+```
+
+- Each article's result goes to a JSON Lines file (`--output`, by default `ensure-video-variants-<time>.jsonl`), and the counts are printed at the end. A job that finished since the last run adds its `processingSeconds`.
+- After 10 articles in a row end in `error` (`--max-consecutive-errors`), the script stops, since that points to the setup (credentials, `TRANSCODER_LOCATION`, permissions, a full Transcoder queue) rather than to the videos. Fix the cause and run it again.
+- Articles that share an attachment are handled once; the others are counted as `shared`.
+- Jobs are created in batch mode, at most `--jobs-per-minute` (default 90) a minute, under Transcoder's quota of about 100.
+- A video whose job is still running is skipped. Run the script again after a full run: the second pass records how the jobs ended and deletes the `discard.mp4` each job leaves next to the variants.
+- A video whose job failed is skipped in later runs; add `--retry-failed` to try it again.
+- `succeeded-missing` means a job succeeded without writing its variants, which points to a bug in the job config or output path. These are not retried.
+- For more options, run it with `--help` or see the comments at the top of the file.
+
 ## One-off migration scripts
 
 ### Fill in `urls` index and `hyperlinks` field for all articles & replies
