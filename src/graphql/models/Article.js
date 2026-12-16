@@ -35,6 +35,7 @@ import {
 } from 'graphql/util';
 
 import client from 'util/client';
+import isUrlOnlyText from 'util/isUrlOnlyText';
 import Node from '../interfaces/Node';
 import Analytics from 'graphql/models/Analytics';
 import ArticleReference from 'graphql/models/ArticleReference';
@@ -331,7 +332,8 @@ const Article = new GraphQLObjectType({
               description:
                 "Opt-in hybrid search; pass `{}` for the default thresholds. This article's stored " +
                 'embeddings are the kNN query, and its article type is the query type. ' +
-                'Articles that have no embeddings yet get the text and media similarity only.',
+                'Articles that have no embeddings yet, and TEXT articles that are nothing but URLs, ' +
+                'get the text and media similarity only.',
             },
           }),
         },
@@ -344,7 +346,7 @@ const Article = new GraphQLObjectType({
         ...pagingArgs,
       },
       async resolve(
-        { id, attachmentHash, status, articleType },
+        { id, text, attachmentHash, status, articleType },
         { filter = {}, orderBy = [{ _score: 'DESC' }], ...otherParams }
       ) {
         const body = {
@@ -404,12 +406,16 @@ const Article = new GraphQLObjectType({
 
         // The article type is the query type of kNN (see DEFAULT_DOC_SIMILARITY);
         // legacy text articles may have no articleType.
-        const docSimilarities = isRelatedArticlesKnnEnabled()
-          ? getDocSimilarities({
-              queryType: (articleType || 'TEXT').toLowerCase(),
-              embeddingFilter: filter.embedding,
-            })
-          : [];
+        const queryType = (articleType || 'TEXT').toLowerCase();
+        const docSimilarities =
+          isRelatedArticlesKnnEnabled() &&
+          // A URL-only article embeds as a URL string; see isUrlOnlyText.
+          !(filter.embedding && queryType === 'text' && isUrlOnlyText(text))
+            ? getDocSimilarities({
+                queryType,
+                embeddingFilter: filter.embedding,
+              })
+            : [];
         const k = getKnnK(filter.embedding?.k, RELATED_ARTICLES_KNN_DEFAULT_K);
 
         // Read along with the media manager query below. Fetched only when kNN

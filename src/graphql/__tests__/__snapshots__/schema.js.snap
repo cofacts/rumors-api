@@ -960,7 +960,7 @@ input RelatedArticleFilter {
   replyCount: RangeInput
 
   \\"\\"\\"
-  Opt-in hybrid search; pass \`{}\` for the default thresholds. This article's stored embeddings are the kNN query, and its article type is the query type. Articles that have no embeddings yet get the text and media similarity only.
+  Opt-in hybrid search; pass \`{}\` for the default thresholds. This article's stored embeddings are the kNN query, and its article type is the query type. Articles that have no embeddings yet, and TEXT articles that are nothing but URLs, get the text and media similarity only.
   \\"\\"\\"
   embedding: ArticleEmbeddingFilter
 }
@@ -1196,7 +1196,7 @@ input ListArticleFilter {
   mediaUrl: String
 
   \\"\\"\\"
-  Opt-in hybrid search with \`moreLikeThis\` or \`mediaUrl\`; pass \`{}\` for the default thresholds. With \`mediaUrl\`, the media itself is the kNN query (its embedding is only created when logged in; otherwise only the one made before is used). Without it, the \`moreLikeThis\` text is the query (created only when logged in, as well). Omit for BM25-only (default).
+  Opt-in hybrid search with \`moreLikeThis\` or \`mediaUrl\`; pass \`{}\` for the default thresholds. With \`mediaUrl\`, the media itself is the kNN query (its embedding is only created when logged in; otherwise only the one made before is used). Without it, the \`moreLikeThis\` text is the query (created only when logged in, as well). A \`moreLikeThis\` text that is nothing but URLs gets no kNN, since its embedding only matches other links. Omit for BM25-only (default).
   \\"\\"\\"
   embedding: ArticleEmbeddingFilter
 
@@ -1317,7 +1317,7 @@ input ListReplyFilter {
   moreLikeThis: MoreLikeThisInput
 
   \\"\\"\\"
-  Opt-in hybrid search with \`moreLikeThis\`; pass \`{}\` for the default threshold. The query text embedding is only created when logged in. Omit for BM25-only (default).
+  Opt-in hybrid search with \`moreLikeThis\`; pass \`{}\` for the default threshold. The query text embedding is only created when logged in. A \`moreLikeThis\` text that is nothing but URLs gets no kNN, since its embedding only matches other links. Omit for BM25-only (default).
   \\"\\"\\"
   embedding: ReplyEmbeddingFilter
 

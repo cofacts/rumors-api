@@ -41,6 +41,7 @@ import {
   VALID_ARTICLE_TYPE_TO_MEDIA_TYPE,
 } from 'graphql/util';
 import scrapUrls from 'util/scrapUrls';
+import isUrlOnlyText from 'util/isUrlOnlyText';
 import ArticleStatusEnum from 'graphql/models/ArticleStatusEnum';
 import ReplyTypeEnum from 'graphql/models/ReplyTypeEnum';
 import ArticleTypeEnum from 'graphql/models/ArticleTypeEnum';
@@ -191,7 +192,8 @@ export default {
             'Opt-in hybrid search with `moreLikeThis` or `mediaUrl`; pass `{}` for the default thresholds. ' +
             'With `mediaUrl`, the media itself is the kNN query (its embedding is only created when logged in; ' +
             'otherwise only the one made before is used). Without it, the `moreLikeThis` text is the query ' +
-            '(created only when logged in, as well). Omit for BM25-only (default).',
+            '(created only when logged in, as well). A `moreLikeThis` text that is nothing but URLs ' +
+            'gets no kNN, since its embedding only matches other links. Omit for BM25-only (default).',
         },
         transcript: {
           description:
@@ -810,7 +812,12 @@ export default {
         let queryVectors = mediaQueryVectors;
         let docSimilarities = mediaDocSimilarities;
 
-        if (!filter.mediaUrl && filter.moreLikeThis?.like) {
+        if (
+          !filter.mediaUrl &&
+          filter.moreLikeThis?.like &&
+          // A URL-only query embeds as a URL string; see isUrlOnlyText.
+          !isUrlOnlyText(filter.moreLikeThis.like)
+        ) {
           docSimilarities = getDocSimilarities({
             queryType: 'text',
             embeddingFilter: filter.embedding,
