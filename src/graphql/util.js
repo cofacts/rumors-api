@@ -824,72 +824,58 @@ export function attachCommonListFilter(
  * @returns {AIReponse | null}
  */
 export async function getAIResponse({ type, docId }) {
-  // Try reading successful AI response.
-  //
-  //
   for (;;) {
-    // First, find latest successful airesponse. Return if found.
+    // Look for a successful AI response and a recent loading one in a single
+    // search. One search sees each document once, so a loading response that
+    // turns SUCCESS during the search is either returned as SUCCESS or still
+    // counted as LOADING -- it is never missed. (Searching SUCCESS and then
+    // counting LOADING in two queries left a gap where it could be missed, and
+    // a duplicate AI response would be generated.)
     //
     const {
       hits: {
-        hits: [successfulAiResponse],
+        hits: [aiResponse],
       },
     } = await client.search({
       index: 'airesponses',
       query: {
         bool: {
-          must: [
-            { term: { type } },
-            { term: { docId } },
+          filter: [{ term: { type } }, { term: { docId } }],
+          should: [
             { term: { status: 'SUCCESS' } },
-          ],
-        },
-      },
-      sort: {
-        createdAt: 'desc',
-      },
-      size: 1,
-    });
-
-    if (successfulAiResponse) {
-      return {
-        id: successfulAiResponse._id,
-        ...successfulAiResponse._source,
-      };
-    }
-
-    // If no successful AI responses, find loading responses created within 1 min.
-    //
-    const { count } = await client.count({
-      index: 'airesponses',
-      query: {
-        bool: {
-          must: [
-            { term: { type } },
-            { term: { docId } },
-            { term: { status: 'LOADING' } },
             {
-              // loading document created within 1 min
-              range: {
-                createdAt: {
-                  gte: 'now-1m',
-                },
+              bool: {
+                must: [
+                  { term: { status: 'LOADING' } },
+                  {
+                    // loading document created within 1 min
+                    range: { createdAt: { gte: 'now-1m' } },
+                  },
+                ],
               },
             },
           ],
+          minimum_should_match: 1,
         },
       },
+      // 'SUCCESS' sorts after 'LOADING', so desc puts successful responses first
+      sort: [{ status: 'desc' }, { createdAt: 'desc' }],
+      size: 1,
     });
 
     // No AI response available now, break the loop
     //
-    if (count === 0) {
-      break;
+    if (!aiResponse) break;
+
+    if (aiResponse._source.status === 'SUCCESS') {
+      return {
+        id: aiResponse._id,
+        ...aiResponse._source,
+      };
     }
 
-    // Wait a bit to search for successful AI response again.
-    // If there are any loading AI response becomes successful during the wait,
-    // it will be picked up when the loop is re-entered.
+    // Some AI response is loading. Wait a bit and search again; if it becomes
+    // successful during the wait, it will be picked up in the next round.
     await delayForMs(1000);
   }
 
