@@ -628,7 +628,7 @@ const Article = new GraphQLObjectType({
               PREVIEW: {
                 value: 'PREVIEW',
                 description:
-                  'Downsized file. Fixed-width webp for images; for videos, a jpeg sprite sheet of 12 frames from the whole video in a 4 x 3 grid, each 180px high. Null for audio, and for a video whose sprite sheet is not generated yet.',
+                  'Downsized file. Fixed-width webp for images; for videos, a jpeg sprite sheet of 12 frames from the whole video in a 4 x 3 grid, each 240px high. Null for audio, and for a video whose sprite sheet is not generated yet.',
               },
               THUMBNAIL: {
                 value: 'THUMBNAIL',
