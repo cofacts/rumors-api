@@ -8,7 +8,7 @@ import {
 } from '@jest/globals';
 
 const THUMBNAIL = 'jpg240h0000000000.jpeg';
-const PREVIEW = 'sprite180h0000000000.jpeg';
+const PREVIEW = 'sprite240h0000000000.jpeg';
 
 type AsyncFn = (...args: unknown[]) => Promise<unknown>;
 const mockCount = jest.fn<AsyncFn>();
@@ -28,7 +28,7 @@ jest.mock('util/getAllDocs', () => ({
   default: (...args: unknown[]) => mockGetAllDocs(...args),
 }));
 jest.mock('util/videoVariants', () => ({
-  VIDEO_VARIANTS: ['jpg240h0000000000.jpeg', 'sprite180h0000000000.jpeg'],
+  VIDEO_VARIANTS: ['jpg240h0000000000.jpeg', 'sprite240h0000000000.jpeg'],
   createVideoVariantJob: (...args: unknown[]) => mockCreateJob(...args),
 }));
 

@@ -18,7 +18,7 @@ jest.mock('@google-cloud/video-transcoder', () => ({
 jest.mock('util/mediaManager', () => ({
   __esModule: true,
   VIDEO_THUMBNAIL: 'jpg240h0000000000.jpeg',
-  VIDEO_PREVIEW: 'sprite180h0000000000.jpeg',
+  VIDEO_PREVIEW: 'sprite240h0000000000.jpeg',
 }));
 
 const bucket = { name: 'test-bucket' };
@@ -98,7 +98,7 @@ describe('createVideoVariantJob', () => {
       videoEntry([
         'original',
         'jpg240h0000000000.jpeg',
-        'sprite180h0000000000.jpeg',
+        'sprite240h0000000000.jpeg',
       ])
     );
 
@@ -111,7 +111,7 @@ describe('createVideoVariantJob', () => {
       VIDEO_VARIANT_JOB_CONFIG.spriteSheets.map(
         ({ filePrefix, format }) => `${filePrefix}0000000000.${format}`
       )
-    ).toEqual(['jpg240h0000000000.jpeg', 'sprite180h0000000000.jpeg']);
+    ).toEqual(['jpg240h0000000000.jpeg', 'sprite240h0000000000.jpeg']);
   });
 });
 
