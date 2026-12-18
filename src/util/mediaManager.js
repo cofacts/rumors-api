@@ -8,7 +8,7 @@ export const IMAGE_THUMBNAIL = 'jpg240h';
 // index or the extension, so the output file names are used as the variant names.
 // AUDIO has no variants.
 export const VIDEO_THUMBNAIL = 'jpg240h0000000000.jpeg';
-export const VIDEO_PREVIEW = 'sprite180h0000000000.jpeg';
+export const VIDEO_PREVIEW = 'sprite240h0000000000.jpeg';
 
 /**
  * Replaces a user-provided `url` string with a node-fetch Request that can only

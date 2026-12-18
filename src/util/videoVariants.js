@@ -42,9 +42,9 @@ export const VIDEO_VARIANT_JOB_CONFIG = {
     },
     // PREVIEW: 12 frames spread over the whole video, in a 4 x 3 grid
     {
-      filePrefix: 'sprite180h',
+      filePrefix: 'sprite240h',
       format: 'jpeg',
-      spriteHeightPixels: 180,
+      spriteHeightPixels: 240,
       quality: 80,
       columnCount: 4,
       rowCount: 3,

@@ -5,7 +5,7 @@ jest.mock('util/mediaManager', () => ({
   __esModule: true,
   IMAGE_PREVIEW: 'webp600w',
   IMAGE_THUMBNAIL: 'jpg240h',
-  VIDEO_PREVIEW: 'sprite180h0000000000.jpeg',
+  VIDEO_PREVIEW: 'sprite240h0000000000.jpeg',
   VIDEO_THUMBNAIL: 'jpg240h0000000000.jpeg',
   default: { getFile: jest.fn() },
 }));
@@ -77,7 +77,7 @@ describe('with VIDEO_VARIANTS_ENABLED', () => {
       'signed:hash/jpg240h0000000000.jpeg'
     );
     expect(await attachmentUrl('VIDEO', 'PREVIEW')).toBe(
-      'signed:hash/sprite180h0000000000.jpeg'
+      'signed:hash/sprite240h0000000000.jpeg'
     );
   });
 
