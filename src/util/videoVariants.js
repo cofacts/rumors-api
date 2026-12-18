@@ -102,15 +102,6 @@ export async function createVideoVariantJob(
 }
 
 /**
- * @param {string} name - the job's resource name, as createVideoVariantJob returned it
- * @returns {Promise<TranscoderJob>} the job, with its current `state` and `error`
- */
-export async function getVideoVariantJob(name) {
-  const [job] = await getTranscoderClient().getJob({ name });
-  return job;
-}
-
-/**
  * Starts generating the variants of a newly uploaded video, when VIDEO_VARIANT_JOBS_ENABLED
  * is set. Never rejects, so the upload is not affected. A failure is the only signal that a
  * video was missed (no scheduled scan picks it up later), so it is logged as an error and
