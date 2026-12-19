@@ -266,6 +266,24 @@ Suitable for the scenario when the existing AI reply is not appropriate.
 $ node build/scripts/genAIReply.js -a <articleId> --temperature=1
 ```
 
+### Fill in attachmentMetadata of media articles
+
+New media articles get their `attachmentMetadata` (width, height, duration) when they are created. This script fills in the articles stored before that, and those whose probe hit a temporary failure. It probes each attachment with mediainfo.js (range reads on GCS, no full download), and saves the result to every article with that attachment. Run it before the next script, which reads the saved metadata.
+
+It needs, besides the DB in `.env`, `GCS_BUCKET_NAME`, `GCS_MEDIA_FOLDER` and `GCS_CREDENTIALS` of the target environment, with read access to the bucket.
+
+```
+# See what it would save, without saving anything
+$ node build/scripts/migrations/fillAttachmentMetadata.js --dry-run --limit 50
+
+# Run it on everything
+$ node build/scripts/migrations/fillAttachmentMetadata.js
+```
+
+- Only articles without `attachmentMetadata` are walked. A probe that fails for good (an unrecognized format, a missing track, width or duration) is saved as `attachmentMetadata.error` and not probed again; the codes are counted at the end.
+- A temporary failure (reading GCS) saves nothing and counts as `error`; run the script again to retry those. After 10 in a row (`--max-consecutive-errors`), the script stops.
+- An article whose attachment has no file on GCS counts as `no-media`, saves nothing, and is walked again on every run (a GCS lookup, no probe). Each is logged with its hash, to look into by hand.
+
 ## One-off migration scripts
 
 ### Fill in `urls` index and `hyperlinks` field for all articles & replies
