@@ -11,6 +11,7 @@ import votedArticleReplyCountLoaderFactory from './votedArticleReplyCountLoaderF
 import userLevelLoaderFactory from './userLevelLoaderFactory';
 import userLoaderFactory from './userLoaderFactory';
 import contributionsLoaderFactory from './contributionsLoaderFactory';
+import mediaFileExistsLoaderFactory from './mediaFileExistsLoaderFactory';
 
 const LOADER_FACTORY_MAP = {
   docLoader: docLoaderFactory,
@@ -27,6 +28,7 @@ const LOADER_FACTORY_MAP = {
   userLevelLoader: userLevelLoaderFactory,
   analyticsLoader: analyticsLoaderFactory,
   contributionsLoader: contributionsLoaderFactory,
+  mediaFileExistsLoader: mediaFileExistsLoaderFactory,
 } as const;
 
 type LoaderFactoryMap = typeof LOADER_FACTORY_MAP;
@@ -72,6 +74,9 @@ export default class DataLoaders {
   }
   get contributionsLoader() {
     return this._checkOrSetLoader('contributionsLoader');
+  }
+  get mediaFileExistsLoader() {
+    return this._checkOrSetLoader('mediaFileExistsLoader');
   }
 
   _loaders: {
