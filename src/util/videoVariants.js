@@ -1,0 +1,170 @@
+import { TranscoderServiceClient } from '@google-cloud/video-transcoder';
+import { VIDEO_THUMBNAIL, VIDEO_PREVIEW } from 'util/mediaManager';
+import rollbar from 'rollbarInstance';
+import { probeAttachmentMetadataOrReport } from 'util/mediaMetadata';
+
+/** The VIDEO variants that a Transcoder job produces. */
+export const VIDEO_VARIANTS = [VIDEO_THUMBNAIL, VIDEO_PREVIEW];
+
+const DEFAULT_TRANSCODER_LOCATION = 'asia-east1';
+
+/**
+ * Height of each PREVIEW frame. Portrait frames are narrow, so they get more pixels to stay
+ * sharp on phones; landscape frames stay small to keep the sprite sheet light. A video whose
+ * orientation is unknown (the probe failed, or found no width or height) is treated as landscape.
+ */
+export const PREVIEW_HEIGHT_LANDSCAPE = 180;
+export const PREVIEW_HEIGHT_PORTRAIT = 290;
+
+/**
+ * @param {import('util/mediaMetadata').AttachmentMetadata | null} [metadata] - display size of
+ *   the video
+ * @returns {number} the PREVIEW frame height for the video's orientation. Square videos count
+ *   as portrait.
+ */
+export function getPreviewHeight(metadata) {
+  if (!metadata?.width || !metadata?.height) return PREVIEW_HEIGHT_LANDSCAPE;
+  return metadata.width > metadata.height
+    ? PREVIEW_HEIGHT_LANDSCAPE
+    : PREVIEW_HEIGHT_PORTRAIT;
+}
+
+/**
+ * Job config: a small H.264 stream to satisfy Transcoder, and two sprite sheets that become
+ * the variants. A job must output at least one video stream, so each job also writes
+ * `discard.mp4` next to the variants; it is not a variant. Only heights are given, so
+ * Transcoder keeps the aspect ratio. No audio stream is declared, so videos without sound
+ * work too.
+ *
+ * @param {import('util/mediaMetadata').AttachmentMetadata | null} [metadata] - display size of
+ *   the video, which decides the PREVIEW frame height
+ */
+export const getVideoVariantJobConfig = (metadata) => ({
+  elementaryStreams: [
+    {
+      key: 'v',
+      videoStream: {
+        h264: {
+          heightPixels: 360,
+          bitrateBps: 400000,
+          frameRate: 24,
+          profile: 'main',
+        },
+      },
+    },
+  ],
+  muxStreams: [{ key: 'discard', container: 'mp4', elementaryStreams: ['v'] }],
+  spriteSheets: [
+    // THUMBNAIL: one frame at 1s, or the first frame when the video is shorter
+    {
+      filePrefix: 'jpg240h',
+      format: 'jpeg',
+      spriteHeightPixels: 240,
+      quality: 80,
+      totalCount: 1,
+      startTimeOffset: { seconds: 1 },
+      endTimeOffset: { seconds: 2 },
+    },
+    // PREVIEW: 12 frames spread over the whole video, in a 4 x 3 grid. The file name has no
+    // height, as the height depends on the orientation.
+    {
+      filePrefix: 'sprite',
+      format: 'jpeg',
+      spriteHeightPixels: getPreviewHeight(metadata),
+      quality: 80,
+      columnCount: 4,
+      rowCount: 3,
+      totalCount: 12,
+    },
+  ],
+});
+
+let transcoderClient;
+function getTranscoderClient() {
+  if (!transcoderClient) transcoderClient = new TranscoderServiceClient();
+  return transcoderClient;
+}
+
+/** @param {import('@google-cloud/storage').File} file */
+function toGsUri(file) {
+  return `gs://${file.bucket.name}/${file.name}`;
+}
+
+/**
+ * Creates a Transcoder job that writes the missing VIDEO variants next to the original.
+ * Does nothing when no variant is missing.
+ *
+ * @param {import('@cofacts/media-manager').MediaEntry} mediaEntry - a VIDEO media entry
+ * @param {{ metadata?: import('util/mediaMetadata').AttachmentMetadata | null }} [options] -
+ *   `metadata` is the display size of the video; null when it could not be probed
+ * @returns {Promise<object | null>} the created job, or null when nothing was missing
+ */
+export async function createVideoVariantJob(
+  mediaEntry,
+  { metadata = null } = {}
+) {
+  if (VIDEO_VARIANTS.every((v) => mediaEntry.variants.includes(v))) return null;
+
+  const client = getTranscoderClient();
+  const projectId =
+    process.env.GOOGLE_CLOUD_PROJECT || (await client.getProjectId());
+  const location =
+    process.env.TRANSCODER_LOCATION || DEFAULT_TRANSCODER_LOCATION;
+
+  const inputUri = toGsUri(mediaEntry.getFile());
+  const [job] = await client.createJob({
+    parent: client.locationPath(projectId, location),
+    job: {
+      inputUri,
+      outputUri: inputUri.replace(/original$/, ''),
+      config: getVideoVariantJobConfig(metadata),
+    },
+  });
+
+  return job;
+}
+
+/** Wait before probing a new upload again after a temporary failure */
+export const PROBE_RETRY_DELAY_MS = 1000;
+
+/**
+ * Starts generating the variants of a newly uploaded video, when VIDEO_VARIANT_JOBS_ENABLED
+ * is set. The video is probed first, so that the PREVIEW height follows its orientation.
+ * Never rejects, so the upload is not affected.
+ *
+ * When the probe fails temporarily (reading GCS, loading mediainfo.js), it is retried once
+ * after {@link PROBE_RETRY_DELAY_MS}. If that fails too, the job is still created, with the
+ * landscape height: every new video gets a preview, at the cost of a portrait video keeping
+ * a landscape-sized one, as the ensure-variants script skips a video that has its variants.
+ * Each failed probe is reported to Rollbar.
+ *
+ * A failure to create the job is the only signal that a video was missed (no scheduled scan
+ * picks it up later), so it is logged as an error and reported to Rollbar; rerun the
+ * ensure-variants script to fill the gap.
+ *
+ * @param {import('@cofacts/media-manager').MediaEntry} mediaEntry - a VIDEO media entry
+ * @returns {Promise<object | null>} the created job, or null
+ */
+export async function startVideoVariantJob(mediaEntry) {
+  if (!process.env.VIDEO_VARIANT_JOBS_ENABLED) return null;
+
+  let metadata = await probeAttachmentMetadataOrReport(mediaEntry);
+  if (!metadata) {
+    // A temporary failure is not cached, so this probes the file again
+    await new Promise((resolve) => setTimeout(resolve, PROBE_RETRY_DELAY_MS));
+    metadata = await probeAttachmentMetadataOrReport(mediaEntry);
+  }
+
+  try {
+    return await createVideoVariantJob(mediaEntry, { metadata });
+  } catch (error) {
+    console.error(
+      `[startVideoVariantJob] createJob failed for ${mediaEntry.id}:`,
+      error
+    );
+    rollbar.error('Video variant job creation failed', error, {
+      mediaEntryId: mediaEntry.id,
+    });
+    return null;
+  }
+}
