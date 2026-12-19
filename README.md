@@ -266,6 +266,53 @@ Suitable for the scenario when the existing AI reply is not appropriate.
 $ node build/scripts/genAIReply.js -a <articleId> --temperature=1
 ```
 
+### Fill in attachmentMetadata of media articles
+
+New media articles get their `attachmentMetadata` (width, height, duration) when they are created. This script fills in the articles stored before that, and those whose probe hit a temporary failure. It probes each attachment with mediainfo.js (range reads on GCS, no full download), and saves the result to every article with that attachment. Run it before the next script, which reads the saved metadata.
+
+It needs, besides the DB in `.env`, `GCS_BUCKET_NAME`, `GCS_MEDIA_FOLDER` and `GCS_CREDENTIALS` of the target environment, with read access to the bucket.
+
+```
+# See what it would save, without saving anything
+$ node build/scripts/migrations/fillAttachmentMetadata.js --dry-run --limit 50
+
+# Run it on everything
+$ node build/scripts/migrations/fillAttachmentMetadata.js
+```
+
+- Only articles without `attachmentMetadata` are walked. A probe that fails for good (an unrecognized format, a missing track, width or duration) is saved as `attachmentMetadata.error` and not probed again; the codes are counted at the end.
+- A temporary failure (reading GCS) saves nothing and counts as `error`; run the script again to retry those. After 10 in a row (`--max-consecutive-errors`), the script stops.
+- An article whose attachment has no file on GCS counts as `no-media`, saves nothing, and is walked again on every run (a GCS lookup, no probe). Each is logged with its hash, to look into by hand.
+
+### Generate the thumbnail and preview of VIDEO articles
+
+New uploads get their variants from a Transcoder job started on upload (`VIDEO_VARIANT_JOBS_ENABLED`). This script fills in the rest: videos stored before that, and uploads whose job could not be created (reported to Rollbar). It only creates jobs for videos missing a variant, and keeps no record of its own, so it can be stopped and rerun at any time. The PREVIEW height follows the orientation in `attachmentMetadata` (180px landscape, 290px portrait or square), so run the script above first: videos without `attachmentMetadata` are skipped and counted as `no-metadata`.
+
+It needs, besides the DB in `.env`:
+- `GCS_BUCKET_NAME`, `GCS_MEDIA_FOLDER` and `GCS_CREDENTIALS` of the target environment. The credentials must be able to read and delete objects in the bucket.
+- Credentials that can create Transcoder jobs (`roles/transcoder.admin`), through `GOOGLE_APPLICATION_CREDENTIALS`, plus `TRANSCODER_LOCATION` if not `asia-east1`.
+
+```
+# See what it would do, without creating or deleting anything
+$ node build/scripts/migrations/ensureVideoVariants.js --dry-run --limit 50
+
+# Try a small batch, then check a few variants on GCS
+$ node build/scripts/migrations/ensureVideoVariants.js --limit 50
+
+# Run it on everything
+$ node build/scripts/migrations/ensureVideoVariants.js
+```
+
+- The counts are printed at the end, and each job created is logged with its article ID.
+- After 10 articles in a row end in `error` (`--max-consecutive-errors`), the script stops, since that points to the setup (credentials, `TRANSCODER_LOCATION`, permissions, a full Transcoder queue) rather than to the videos. Fix the cause and run it again.
+- Articles that share an attachment are handled once; the others are counted as `shared`.
+- Jobs are created in batch mode, at most `--jobs-per-minute` (default 90) a minute, under Transcoder's quota of about 100.
+- At the start, the script lists the jobs Transcoder keeps (30 days after a job ends) and takes the latest job of each video. A video whose job is still queued or running is skipped as `in-progress`, so a rerun does not pay for a second job. In batch mode a job can wait in the queue for hours before its half a minute of processing, so expect `in-progress` on a rerun soon after a big run.
+- A video whose latest job failed (a broken file, an unsupported codec, a video under 5 seconds) is skipped as `failed`, and logged with the job's error. `--retry-failed` creates a new job for those; each one is billed like any other job. A failure older than 30 days is no longer listed, so that video gets a new job.
+- A video whose latest job succeeded but still misses a variant is skipped as `missing-after-success` and logged as an error. That points to a wrong output path or config, which a new job would hide.
+- Run it once more after the jobs end: that pass deletes the `discard.mp4` each job leaves next to the variants.
+- For more options, run it with `--help` or see the comments at the top of the file.
+
 ## One-off migration scripts
 
 ### Fill in `urls` index and `hyperlinks` field for all articles & replies
