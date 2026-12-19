@@ -57,6 +57,7 @@ import ReplyRequest from './ReplyRequest';
 import ArticleTypeEnum from './ArticleTypeEnum';
 import Cooccurrence from './Cooccurrence';
 import Contributor from './Contributor';
+import AttachmentMetadata from './AttachmentMetadata';
 
 const ATTACHMENT_URL_DURATION_DAY = 1;
 
@@ -690,6 +691,11 @@ const Article = new GraphQLObjectType({
     attachmentHash: {
       type: GraphQLString,
       description: 'Attachment hash to search or identify files',
+    },
+    attachmentMetadata: {
+      type: AttachmentMetadata,
+      description:
+        'Width, height and duration of the attachment. Null for TEXT articles, and for an attachment that has not been probed yet.',
     },
     cooccurrences: {
       type: new GraphQLList(new GraphQLNonNull(Cooccurrence)),

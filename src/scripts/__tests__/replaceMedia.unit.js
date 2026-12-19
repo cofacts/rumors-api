@@ -7,6 +7,7 @@ import { loadFixtures, unloadFixtures } from 'util/fixtures';
 import client from 'util/client';
 import mediaManager from 'util/mediaManager';
 import { uploadMedia } from 'graphql/util';
+import { probeAttachmentMetadataOrReport } from 'util/mediaMetadata';
 import replaceMedia from '../replaceMedia';
 
 jest.mock('util/mediaManager', () => ({
@@ -14,11 +15,25 @@ jest.mock('util/mediaManager', () => ({
   default: { get: jest.fn() },
 }));
 jest.mock('graphql/util', () => ({ uploadMedia: jest.fn() }));
+jest.mock('util/mediaMetadata', () => ({
+  probeAttachmentMetadataOrReport: jest.fn(),
+}));
+
+/** uploadMedia resolves to the entry, and reports later that the upload stopped */
+function mockUpload(id) {
+  const entry = { id };
+  uploadMedia.mockImplementation(async ({ onUploadStop }) => {
+    setImmediate(() => onUploadStop(null));
+    return entry;
+  });
+  return entry;
+}
 
 const fixtures = {
   '/articles/doc/replace-media-1': {
     attachmentHash: 'old-hash',
     articleType: 'IMAGE',
+    attachmentMetadata: { width: 100, height: 100 },
   },
 };
 
@@ -27,6 +42,7 @@ describe('replaceMedia (unit)', () => {
     await loadFixtures(fixtures);
     mediaManager.get.mockReset();
     uploadMedia.mockReset();
+    probeAttachmentMetadataOrReport.mockReset();
   });
   afterEach(() => unloadFixtures(fixtures));
 
@@ -37,7 +53,11 @@ describe('replaceMedia (unit)', () => {
       variants: ['original', 'thumbnail'],
       getFile: () => ({ delete: del }),
     });
-    uploadMedia.mockResolvedValue({ id: 'new-hash' });
+    const newEntry = mockUpload('new-hash');
+    probeAttachmentMetadataOrReport.mockResolvedValue({
+      width: 1080,
+      height: 1350,
+    });
 
     await replaceMedia({
       articleId: 'replace-media-1',
@@ -47,10 +67,14 @@ describe('replaceMedia (unit)', () => {
     // Old variants deleted
     expect(del).toHaveBeenCalledTimes(2);
     // New media uploaded with the article's type
-    expect(uploadMedia).toHaveBeenCalledWith({
-      mediaUrl: 'http://x/new.jpg',
-      articleType: 'IMAGE',
-    });
+    expect(uploadMedia).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mediaUrl: 'http://x/new.jpg',
+        articleType: 'IMAGE',
+      })
+    );
+    // The new file is probed after its upload stops
+    expect(probeAttachmentMetadataOrReport).toHaveBeenCalledWith(newEntry);
 
     await client.indices.refresh({ index: 'articles' });
     const { _source } = await client.get({
@@ -58,11 +82,14 @@ describe('replaceMedia (unit)', () => {
       id: 'replace-media-1',
     });
     expect(_source.attachmentHash).toBe('new-hash');
+    expect(_source.attachmentMetadata).toEqual({ width: 1080, height: 1350 });
   });
 
   it('still uploads when force is set and there is no old media entry', async () => {
     mediaManager.get.mockResolvedValue(null);
-    uploadMedia.mockResolvedValue({ id: 'forced-hash' });
+    mockUpload('forced-hash');
+    // A temporary probe failure
+    probeAttachmentMetadataOrReport.mockResolvedValue(null);
 
     await replaceMedia({
       articleId: 'replace-media-1',
@@ -77,5 +104,7 @@ describe('replaceMedia (unit)', () => {
       id: 'replace-media-1',
     });
     expect(_source.attachmentHash).toBe('forced-hash');
+    // The old file's metadata is removed, for the backfill to probe again
+    expect(_source.attachmentMetadata).toBeUndefined();
   });
 });

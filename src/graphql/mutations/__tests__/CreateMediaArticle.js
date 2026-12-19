@@ -10,6 +10,7 @@ import mediaManager from 'util/mediaManager';
 import archiveUrlsFromText from 'util/archiveUrlsFromText';
 import { createMediaEmbedding } from 'util/embedding';
 import { createTranscript } from 'graphql/util';
+import { probeAttachmentMetadataOrReport } from 'util/mediaMetadata';
 
 jest.mock('util/mediaManager');
 jest.mock('util/archiveUrlsFromText', () => jest.fn(() => []));
@@ -28,6 +29,11 @@ jest.mock('util/embedding', () => ({
   getQueryEmbeddingCacheId: (text) => `query-text:${text}`,
   isEmbeddedMediaType: jest.requireActual('util/embedding').isEmbeddedMediaType,
 }));
+jest.mock('util/mediaMetadata', () => ({
+  probeAttachmentMetadataOrReport: jest.fn(),
+}));
+
+const VIDEO_METADATA = { width: 540, height: 960, duration: 55300 };
 
 // Minimal MediaEntry shape for tests. CreateMediaArticle only passes it on to
 // transcript and embedding, and does not read its file by itself.
@@ -76,10 +82,17 @@ describe('creation', () => {
     archiveUrlsFromText.mockClear();
     createMediaEmbedding.mockClear();
     createTranscript.mockReset();
+    probeAttachmentMetadataOrReport
+      .mockReset()
+      .mockResolvedValue(VIDEO_METADATA);
   });
   afterAll(() => unloadFixtures(fixtures));
 
   it('creates a media article, a reply request, a ydoc and fills in OCR result', async () => {
+    probeAttachmentMetadataOrReport.mockResolvedValueOnce({
+      width: 1080,
+      height: 1350,
+    });
     MockDate.set(1485593157011);
     const userId = 'test';
     const appId = 'foo';
@@ -159,6 +172,10 @@ describe('creation', () => {
         "articleReplies": Array [],
         "articleType": "IMAGE",
         "attachmentHash": "mock_image_hash",
+        "attachmentMetadata": Object {
+          "height": 1350,
+          "width": 1080,
+        },
         "contributors": Array [],
         "createdAt": "2017-01-28T08:45:57.011Z",
         "hyperlinks": Array [],
@@ -296,11 +313,14 @@ describe('creation', () => {
     // Audio is not embedded (cofacts/rumors-api#418); it is found by its
     // transcript instead.
     expect(createMediaEmbedding).not.toHaveBeenCalled();
+    // Audio is probed for its duration as well
+    expect(probeAttachmentMetadataOrReport).toHaveBeenCalledWith(mediaEntry);
     const { _source: article } = await client.get({
       index: 'articles',
       id: data.CreateMediaArticle.id,
-      _source_includes: ['embeddings', 'attachmentHash'],
+      _source_includes: ['embeddings', 'attachmentHash', 'attachmentMetadata'],
     });
+    expect(article.attachmentMetadata).toEqual(VIDEO_METADATA);
     expect(article.attachmentHash).toBe(mediaEntry.id);
     expect(article.embeddings).toBeUndefined();
 
@@ -389,14 +409,18 @@ describe('creation', () => {
       { id: userId, appId }
     );
 
+    expect(probeAttachmentMetadataOrReport).toHaveBeenCalledTimes(1);
+    expect(probeAttachmentMetadataOrReport).toHaveBeenCalledWith(mediaEntry);
+
     const articleId = data.CreateMediaArticle.id;
     const { _source: article } = await client.get({
       index: 'articles',
       id: articleId,
-      _source_includes: ['text', 'embeddings'],
+      _source_includes: ['text', 'embeddings', 'attachmentMetadata'],
     });
     expect(article.text).toBe('spoken words');
     expect(article.embeddings?.[0]?.vector?.length).toBe(768);
+    expect(article.attachmentMetadata).toEqual(VIDEO_METADATA);
 
     // Cleanup
     await client.delete({ index: 'articles', id: articleId });
@@ -568,6 +592,67 @@ describe('creation', () => {
 
     // Cleanup
     await client.delete({ index: 'articles', id: articleId });
+    await client.delete({
+      index: 'replyrequests',
+      id: getReplyRequestId({ articleId, userId, appId }),
+    });
+  });
+
+  it('creates the article without metadata when probing fails for a while', async () => {
+    const userId = 'test';
+    const appId = 'foo';
+
+    const mediaEntry = mockInsert(
+      mockMediaEntry({
+        id: 'mock_video_hash_no_metadata',
+        url: 'http://foo.com/output_video2.mp4',
+        type: 'video',
+      })
+    );
+    createTranscript.mockResolvedValueOnce({
+      id: 'new-transcript-2',
+      status: 'SUCCESS',
+      text: 'more words',
+    });
+    probeAttachmentMetadataOrReport.mockResolvedValueOnce(null);
+
+    const { data, errors } = await gql`
+      mutation (
+        $mediaUrl: String!
+        $articleType: ArticleTypeEnum!
+        $reference: ArticleReferenceInput!
+      ) {
+        CreateMediaArticle(
+          mediaUrl: $mediaUrl
+          articleType: $articleType
+          reference: $reference
+        ) {
+          id
+        }
+      }
+    `(
+      {
+        mediaUrl: 'http://foo.com/input_video2.mp4',
+        articleType: 'VIDEO',
+        reference: { type: 'LINE' },
+      },
+      { user: { id: userId, appId } }
+    );
+
+    expect(errors).toBeUndefined();
+    expect(probeAttachmentMetadataOrReport).toHaveBeenCalledWith(mediaEntry);
+
+    const articleId = data.CreateMediaArticle.id;
+    const { _source: article } = await client.get({
+      index: 'articles',
+      id: articleId,
+    });
+    expect(article.text).toBe('more words');
+    expect(article.attachmentMetadata).toBeUndefined();
+
+    // Cleanup
+    await client.delete({ index: 'articles', id: articleId });
+    await client.delete({ index: 'ydocs', id: articleId });
     await client.delete({
       index: 'replyrequests',
       id: getReplyRequestId({ articleId, userId, appId }),
