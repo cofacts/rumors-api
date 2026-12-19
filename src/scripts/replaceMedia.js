@@ -1,5 +1,8 @@
 /**
  * Given articleId and URL, replace the media with the content the URL points to.
+ *
+ * The new file's attachmentMetadata is probed and replaces the old one. A new video also gets
+ * its thumbnail and preview from the Transcoder job that uploadMedia starts.
  */
 
 import 'dotenv/config';
@@ -7,6 +10,30 @@ import yargs from 'yargs';
 import client from 'util/client';
 import mediaManager from 'util/mediaManager';
 import { uploadMedia } from 'graphql/util';
+import { probeAttachmentMetadataOrReport } from 'util/mediaMetadata';
+
+/**
+ * uploadMedia, resolving only when the file is at its final path, so that it can be probed.
+ * An upload that stops with an error (e.g. the file is stored already) still resolves, as
+ * uploadMediaAndWait does.
+ */
+function uploadMediaAndWaitForFile({ mediaUrl, articleType }) {
+  return new Promise((resolve, reject) => {
+    let isUploadStopped = false;
+    let mediaEntry = undefined;
+    uploadMedia({
+      mediaUrl,
+      articleType,
+      onUploadStop: () => {
+        isUploadStopped = true;
+        if (mediaEntry) resolve(mediaEntry);
+      },
+    }).then((entry) => {
+      mediaEntry = entry;
+      if (isUploadStopped) resolve(entry);
+    }, reject);
+  });
+}
 
 /**
  * @param {object} args
@@ -43,10 +70,15 @@ async function replaceMedia({ articleId, url, force = false } = {}) {
     );
   }
 
-  const newMediaEntry = await uploadMedia({
+  const newMediaEntry = await uploadMediaAndWaitForFile({
     mediaUrl: url,
     articleType: article.articleType,
   });
+
+  // null on a temporary failure: the old metadata is removed, and the backfill probes again
+  const attachmentMetadata = await probeAttachmentMetadataOrReport(
+    newMediaEntry
+  );
 
   console.info(
     `Article ${articleId} attachment hash: ${
@@ -56,8 +88,17 @@ async function replaceMedia({ articleId, url, force = false } = {}) {
   await client.update({
     index: 'articles',
     id: articleId,
-    doc: {
-      attachmentHash: newMediaEntry.id,
+    script: {
+      source: `
+        ctx._source.attachmentHash = params.attachmentHash;
+        if (params.attachmentMetadata == null) {
+          ctx._source.remove('attachmentMetadata');
+        } else {
+          ctx._source.attachmentMetadata = params.attachmentMetadata;
+        }
+      `,
+      lang: 'painless',
+      params: { attachmentHash: newMediaEntry.id, attachmentMetadata },
     },
   });
 }

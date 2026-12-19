@@ -465,6 +465,11 @@ type Article implements Node {
 
   \\"\\"\\"Attachment hash to search or identify files\\"\\"\\"
   attachmentHash: String
+
+  \\"\\"\\"
+  Width, height and duration of the attachment. Null for TEXT articles, and for an attachment that has not been probed yet.
+  \\"\\"\\"
+  attachmentMetadata: AttachmentMetadata
   cooccurrences: [Cooccurrence!]
 
   \\"\\"\\"Transcript contributors of the article\\"\\"\\"
@@ -1062,13 +1067,62 @@ enum AttachmentVariantEnum {
   \\"\\"\\"The original file. Only available to logged-in users.\\"\\"\\"
   ORIGINAL
 
-  \\"\\"\\"Downsized file. Fixed-width webp for images; other type TBD.\\"\\"\\"
+  \\"\\"\\"
+  Downsized file. Fixed-width webp for images; for videos, a jpeg sprite sheet of 12 frames from the whole video in a 4 x 3 grid, each 180px high for landscape videos and 290px for portrait or square ones. Null for audio, and for a video whose sprite sheet is not generated yet.
+  \\"\\"\\"
   PREVIEW
 
   \\"\\"\\"
-  Tiny, static image representing the attachment. Fixed-height jpeg for images; other types TBD.
+  Tiny, static image representing the attachment. Fixed-height jpeg for images and videos (240px high; for videos, a frame near the start). Null for audio, and for a video whose thumbnail is not generated yet.
   \\"\\"\\"
   THUMBNAIL
+}
+
+\\"\\"\\"
+Properties of the attachment, read from its file header. Values read before a failure are kept.
+\\"\\"\\"
+type AttachmentMetadata {
+  \\"\\"\\"
+  IMAGE and VIDEO: width in pixels. A video is measured as displayed, after its rotation; an image as stored, as its EXIF orientation is not read.
+  \\"\\"\\"
+  width: Int
+
+  \\"\\"\\"
+  IMAGE and VIDEO: height in pixels. A video is measured as displayed, after its rotation; an image as stored, as its EXIF orientation is not read.
+  \\"\\"\\"
+  height: Int
+
+  \\"\\"\\"VIDEO and AUDIO: length in milliseconds.\\"\\"\\"
+  duration: Int
+
+  \\"\\"\\"Set when the attachment could not be fully probed.\\"\\"\\"
+  error: AttachmentMetadataError
+}
+
+type AttachmentMetadataError {
+  code: AttachmentMetadataErrorCodeEnum!
+}
+
+\\"\\"\\"
+Why the attachment could not be probed. Probing again gives the same result.
+\\"\\"\\"
+enum AttachmentMetadataErrorCodeEnum {
+  \\"\\"\\"The file format is not recognized.\\"\\"\\"
+  UNRECOGNIZED_FORMAT
+
+  \\"\\"\\"
+  The file has no track of the article type, e.g. a video file without a video track.
+  \\"\\"\\"
+  NO_MEDIA_TRACK
+
+  \\"\\"\\"An image or video without width or height.\\"\\"\\"
+  MISSING_DIMENSIONS
+
+  \\"\\"\\"A video or audio without duration.\\"\\"\\"
+  MISSING_DURATION
+
+  \\"\\"\\"The file could not be parsed.\\"\\"\\"
+  PARSE_FAILED
 }
 
 type Cooccurrence implements Node {

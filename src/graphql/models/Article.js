@@ -43,6 +43,8 @@ import User, { userFieldResolver } from 'graphql/models/User';
 import mediaManager, {
   IMAGE_PREVIEW,
   IMAGE_THUMBNAIL,
+  VIDEO_PREVIEW,
+  VIDEO_THUMBNAIL,
 } from 'util/mediaManager';
 import ArticleReplyStatusEnum from './ArticleReplyStatusEnum';
 import ArticleReply from './ArticleReply';
@@ -55,8 +57,37 @@ import ReplyRequest from './ReplyRequest';
 import ArticleTypeEnum from './ArticleTypeEnum';
 import Cooccurrence from './Cooccurrence';
 import Contributor from './Contributor';
+import AttachmentMetadata from './AttachmentMetadata';
 
 const ATTACHMENT_URL_DURATION_DAY = 1;
+
+/**
+ * Variant file of each article type for the PREVIEW and THUMBNAIL arguments of
+ * `attachmentUrl`. `null` means the type has no such variant.
+ */
+const ATTACHMENT_VARIANTS = {
+  IMAGE: { PREVIEW: IMAGE_PREVIEW, THUMBNAIL: IMAGE_THUMBNAIL },
+  VIDEO: { PREVIEW: VIDEO_PREVIEW, THUMBNAIL: VIDEO_THUMBNAIL },
+  AUDIO: { PREVIEW: null, THUMBNAIL: null },
+};
+
+/**
+ * @param {string} articleType
+ * @param {'ORIGINAL' | 'PREVIEW' | 'THUMBNAIL' | undefined} variantArg
+ * @returns {string | null} the variant file name, or null when there is none
+ */
+function getAttachmentVariant(articleType, variantArg) {
+  if (variantArg !== 'PREVIEW' && variantArg !== 'THUMBNAIL') return 'original';
+
+  // Until VIDEO_VARIANTS_ENABLED is set, VIDEO and AUDIO keep their old behavior:
+  // PREVIEW and THUMBNAIL fall back to the original. Clients that put these URLs in
+  // <video> or <audio> must switch to the new formats before it is set.
+  if (articleType !== 'IMAGE' && !process.env.VIDEO_VARIANTS_ENABLED)
+    return 'original';
+
+  const variants = ATTACHMENT_VARIANTS[articleType];
+  return variants ? variants[variantArg] : 'original';
+}
 
 const {
   // article replies do not have ids
@@ -604,12 +635,12 @@ const Article = new GraphQLObjectType({
               PREVIEW: {
                 value: 'PREVIEW',
                 description:
-                  'Downsized file. Fixed-width webp for images; other type TBD.',
+                  'Downsized file. Fixed-width webp for images; for videos, a jpeg sprite sheet of 12 frames from the whole video in a 4 x 3 grid, each 180px high for landscape videos and 290px for portrait or square ones. Null for audio, and for a video whose sprite sheet is not generated yet.',
               },
               THUMBNAIL: {
                 value: 'THUMBNAIL',
                 description:
-                  'Tiny, static image representing the attachment. Fixed-height jpeg for images; other types TBD.',
+                  'Tiny, static image representing the attachment. Fixed-height jpeg for images and videos (240px high; for videos, a frame near the start). Null for audio, and for a video whose thumbnail is not generated yet.',
               },
             },
           }),
@@ -618,27 +649,26 @@ const Article = new GraphQLObjectType({
       async resolve(
         { attachmentHash, articleType },
         { variant: variantArg },
-        { user }
+        { user, loaders }
       ) {
         if (!attachmentHash) return null;
 
-        let variant = 'original';
-        switch (variantArg) {
-          case 'PREVIEW':
-            if (articleType === 'IMAGE') {
-              variant = IMAGE_PREVIEW;
-            }
-            break;
-
-          case 'THUMBNAIL':
-            if (articleType === 'IMAGE') {
-              variant = IMAGE_THUMBNAIL;
-            }
-            break;
-        }
+        const variant = getAttachmentVariant(articleType, variantArg);
+        if (!variant) return null;
 
         // Don't return URL to original variant for non-website users
         if (variant === 'original' && !(user && user.appId === 'WEBSITE'))
+          return null;
+
+        // VIDEO variants are generated after the upload, so they may not exist (yet).
+        if (
+          articleType === 'VIDEO' &&
+          variant !== 'original' &&
+          !(await loaders.mediaFileExistsLoader.load({
+            id: attachmentHash,
+            variant,
+          }))
+        )
           return null;
 
         // Returns signed URL for the file
@@ -661,6 +691,11 @@ const Article = new GraphQLObjectType({
     attachmentHash: {
       type: GraphQLString,
       description: 'Attachment hash to search or identify files',
+    },
+    attachmentMetadata: {
+      type: AttachmentMetadata,
+      description:
+        'Width, height and duration of the attachment. Null for TEXT articles, and for an attachment that has not been probed yet.',
     },
     cooccurrences: {
       type: new GraphQLList(new GraphQLNonNull(Cooccurrence)),
