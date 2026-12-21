@@ -1,7 +1,6 @@
 import { TranscoderServiceClient } from '@google-cloud/video-transcoder';
 import { VIDEO_THUMBNAIL, VIDEO_PREVIEW } from 'util/mediaManager';
 import rollbar from 'rollbarInstance';
-import { probeAttachmentMetadataOrReport } from 'util/mediaMetadata';
 
 /** The VIDEO variants that a Transcoder job produces. */
 export const VIDEO_VARIANTS = [VIDEO_THUMBNAIL, VIDEO_PREVIEW];
@@ -166,36 +165,25 @@ export async function createVideoVariantJob(
   return job;
 }
 
-/** Wait before probing a new upload again after a temporary failure */
-export const PROBE_RETRY_DELAY_MS = 1000;
-
 /**
- * Starts generating the variants of a newly uploaded video, when VIDEO_VARIANT_JOBS_ENABLED
- * is set. The video is probed first, so that the PREVIEW height follows its orientation.
- * Never rejects, so the upload is not affected.
+ * Starts generating the variants of a new VIDEO article's attachment, when
+ * VIDEO_VARIANT_JOBS_ENABLED is set. Called once the article is created (CreateMediaArticle)
+ * or its attachment is replaced (replaceMedia), with the metadata probed there, so that the
+ * PREVIEW height follows the orientation. Without width and height (the probe failed), the
+ * landscape height is used, so every new video still gets a preview. Never rejects, so the
+ * caller is not affected.
  *
- * When the probe fails temporarily (reading GCS, loading mediainfo.js), it is retried once
- * after {@link PROBE_RETRY_DELAY_MS}. If that fails too, the job is still created, with the
- * landscape height: every new video gets a preview, at the cost of a portrait video keeping
- * a landscape-sized one, as the ensure-variants script skips a video that has its variants.
- * Each failed probe is reported to Rollbar.
+ * Uploads that never become articles (e.g. a video only searched for) get no job. A failure to
+ * create the job is logged as an error and reported to Rollbar; rerun the ensure-variants
+ * script to fill the gap.
  *
- * A failure to create the job is the only signal that a video was missed (no scheduled scan
- * picks it up later), so it is logged as an error and reported to Rollbar; rerun the
- * ensure-variants script to fill the gap.
- *
- * @param {import('@cofacts/media-manager').MediaEntry} mediaEntry - a VIDEO media entry
+ * @param {import('@cofacts/media-manager').MediaEntry} mediaEntry - a VIDEO media entry,
+ *   with its original at the final path
+ * @param {import('util/mediaMetadata').AttachmentMetadata | null} metadata
  * @returns {Promise<object | null>} the created job, or null
  */
-export async function startVideoVariantJob(mediaEntry) {
+export async function startVideoVariantJob(mediaEntry, metadata) {
   if (!process.env.VIDEO_VARIANT_JOBS_ENABLED) return null;
-
-  let metadata = await probeAttachmentMetadataOrReport(mediaEntry);
-  if (!metadata) {
-    // A temporary failure is not cached, so this probes the file again
-    await new Promise((resolve) => setTimeout(resolve, PROBE_RETRY_DELAY_MS));
-    metadata = await probeAttachmentMetadataOrReport(mediaEntry);
-  }
 
   try {
     return await createVideoVariantJob(mediaEntry, { metadata });

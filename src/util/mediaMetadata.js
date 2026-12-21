@@ -137,36 +137,26 @@ export async function probeAttachmentMetadata(mediaEntry) {
   }
 }
 
-/**
- * How long a probe result is kept for reuse. One upload is probed by the upload trigger and
- * then by CreateMediaArticle or replaceMedia within the same request, so a few minutes cover it.
- */
-export const PROBE_CACHE_TTL_MS = 10 * 60 * 1000;
-
-/** @type {Map<string, Promise<AttachmentMetadata | null>>} media entry ID -> probe */
-const probeCache = new Map();
-
-/** Forgets every cached probe. For tests. */
-export function clearProbeCache() {
-  probeCache.clear();
-}
+/** Wait before probing again after a temporary failure */
+export const PROBE_RETRY_DELAY_MS = 1000;
 
 /**
- * {@link probeAttachmentMetadata} for a new upload: never rejects, so the upload is not
- * affected. A temporary failure is logged as an error and reported to Rollbar.
- *
- * The file is probed once for all callers within {@link PROBE_CACHE_TTL_MS}: the upload
- * trigger and CreateMediaArticle (or replaceMedia) share one probe of the same upload. A
- * temporary failure is not kept, so the next caller probes again.
+ * {@link probeAttachmentMetadata} for a new article: never rejects, so the article is not
+ * affected. A temporary failure is retried once after {@link PROBE_RETRY_DELAY_MS}; if that
+ * fails too, it is logged as an error and reported to Rollbar.
  *
  * @param {import('@cofacts/media-manager').MediaEntry} mediaEntry
  * @returns {Promise<AttachmentMetadata | null>} null on a temporary failure
  */
-export function probeAttachmentMetadataOrReport(mediaEntry) {
-  const cached = probeCache.get(mediaEntry.id);
-  if (cached) return cached;
-
-  const probe = probeAttachmentMetadata(mediaEntry).catch((error) => {
+export async function probeAttachmentMetadataOrReport(mediaEntry) {
+  try {
+    return await probeAttachmentMetadata(mediaEntry);
+  } catch {
+    await new Promise((resolve) => setTimeout(resolve, PROBE_RETRY_DELAY_MS));
+  }
+  try {
+    return await probeAttachmentMetadata(mediaEntry);
+  } catch (error) {
     console.error(
       `[probeAttachmentMetadata] probe failed for ${mediaEntry.id}:`,
       error
@@ -175,17 +165,5 @@ export function probeAttachmentMetadataOrReport(mediaEntry) {
       mediaEntryId: mediaEntry.id,
     });
     return null;
-  });
-  probeCache.set(mediaEntry.id, probe);
-  probe.then((metadata) => {
-    if (!metadata) {
-      probeCache.delete(mediaEntry.id);
-      return;
-    }
-    setTimeout(() => {
-      if (probeCache.get(mediaEntry.id) === probe)
-        probeCache.delete(mediaEntry.id);
-    }, PROBE_CACHE_TTL_MS).unref();
-  });
-  return probe;
+  }
 }
