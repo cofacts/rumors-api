@@ -286,7 +286,7 @@ $ node build/scripts/migrations/fillAttachmentMetadata.js
 
 ### Generate the thumbnail and preview of VIDEO articles
 
-New uploads get their variants from a Transcoder job started on upload (`VIDEO_VARIANT_JOBS_ENABLED`). This script fills in the rest: videos stored before that, and uploads whose job could not be created (reported to Rollbar). It only creates jobs for videos missing a variant, and keeps no record of its own, so it can be stopped and rerun at any time. The PREVIEW height follows the orientation in `attachmentMetadata` (180px landscape, 290px portrait or square), so run the script above first: videos without `attachmentMetadata` are skipped and counted as `no-metadata`.
+New VIDEO articles get their variants from a Transcoder job started when the article is created (`VIDEO_VARIANT_JOBS_ENABLED`). This script fills in the rest: videos stored before that, and articles whose job could not be created (reported to Rollbar). Uploads that never became articles (e.g. a video only searched for) are not walked, so they get no variants. It only creates jobs for videos missing a variant, and keeps no record of its own, so it can be stopped and rerun at any time. The PREVIEW height follows the orientation in `attachmentMetadata` (180px landscape, 290px portrait or square), so run the script above first: videos without `attachmentMetadata` are skipped and counted as `no-metadata`.
 
 It needs, besides the DB in `.env`:
 - `GCS_BUCKET_NAME`, `GCS_MEDIA_FOLDER` and `GCS_CREDENTIALS` of the target environment. The credentials must be able to read and delete objects in the bucket.
