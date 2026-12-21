@@ -11,6 +11,7 @@ import archiveUrlsFromText from 'util/archiveUrlsFromText';
 import { createMediaEmbedding } from 'util/embedding';
 import { createTranscript } from 'graphql/util';
 import { probeAttachmentMetadataOrReport } from 'util/mediaMetadata';
+import { startVideoVariantJob } from 'util/videoVariants';
 
 jest.mock('util/mediaManager');
 jest.mock('util/archiveUrlsFromText', () => jest.fn(() => []));
@@ -31,6 +32,9 @@ jest.mock('util/embedding', () => ({
 }));
 jest.mock('util/mediaMetadata', () => ({
   probeAttachmentMetadataOrReport: jest.fn(),
+}));
+jest.mock('util/videoVariants', () => ({
+  startVideoVariantJob: jest.fn(),
 }));
 
 const VIDEO_METADATA = { width: 540, height: 960, duration: 55300 };
@@ -85,6 +89,7 @@ describe('creation', () => {
     probeAttachmentMetadataOrReport
       .mockReset()
       .mockResolvedValue(VIDEO_METADATA);
+    startVideoVariantJob.mockReset();
   });
   afterAll(() => unloadFixtures(fixtures));
 
@@ -313,8 +318,9 @@ describe('creation', () => {
     // Audio is not embedded (cofacts/rumors-api#418); it is found by its
     // transcript instead.
     expect(createMediaEmbedding).not.toHaveBeenCalled();
-    // Audio is probed for its duration as well
+    // Audio is probed for its duration as well, but gets no Transcoder job
     expect(probeAttachmentMetadataOrReport).toHaveBeenCalledWith(mediaEntry);
+    expect(startVideoVariantJob).not.toHaveBeenCalled();
     const { _source: article } = await client.get({
       index: 'articles',
       id: data.CreateMediaArticle.id,
@@ -411,6 +417,12 @@ describe('creation', () => {
 
     expect(probeAttachmentMetadataOrReport).toHaveBeenCalledTimes(1);
     expect(probeAttachmentMetadataOrReport).toHaveBeenCalledWith(mediaEntry);
+    // The new VIDEO article gets its Transcoder job, sized by the same probe
+    expect(startVideoVariantJob).toHaveBeenCalledTimes(1);
+    expect(startVideoVariantJob).toHaveBeenCalledWith(
+      mediaEntry,
+      VIDEO_METADATA
+    );
 
     const articleId = data.CreateMediaArticle.id;
     const { _source: article } = await client.get({
@@ -641,6 +653,8 @@ describe('creation', () => {
 
     expect(errors).toBeUndefined();
     expect(probeAttachmentMetadataOrReport).toHaveBeenCalledWith(mediaEntry);
+    // The job is still created, with the landscape preview height
+    expect(startVideoVariantJob).toHaveBeenCalledWith(mediaEntry, null);
 
     const articleId = data.CreateMediaArticle.id;
     const { _source: article } = await client.get({
@@ -703,9 +717,11 @@ describe('creation', () => {
     // and it returns the existing ID
     expect(data.CreateMediaArticle.id).toBe('image1');
 
-    // An existing article is neither transcribed nor embedded again.
+    // An existing article is neither transcribed, embedded nor probed again.
     expect(createTranscript).not.toHaveBeenCalled();
     expect(createMediaEmbedding).not.toHaveBeenCalled();
+    expect(probeAttachmentMetadataOrReport).not.toHaveBeenCalled();
+    expect(startVideoVariantJob).not.toHaveBeenCalled();
 
     const articleId = data.CreateMediaArticle.id;
     const { _source: article } = await client.get({

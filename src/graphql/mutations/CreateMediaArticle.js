@@ -21,6 +21,7 @@ import ArticleTypeEnum from 'graphql/models/ArticleTypeEnum';
 import archiveUrlsFromText from 'util/archiveUrlsFromText';
 import { createMediaEmbedding, isEmbeddedMediaType } from 'util/embedding';
 import { probeAttachmentMetadataOrReport } from 'util/mediaMetadata';
+import { startVideoVariantJob } from 'util/videoVariants';
 
 const AI_TRANSCRIBER_DESCRIPTION = JSON.stringify({
   id: 'ai-transcript',
@@ -244,10 +245,14 @@ export default {
     // Width, height and duration of a new article's attachment, read from the file header
     // with range reads. A probe that fails for good is stored as `error`; a temporary failure
     // (e.g. reading GCS) is reported and leaves the field absent for the backfill to retry.
-    // Neither fails the mutation. Existing articles are left to the backfill. A video just
-    // uploaded in this request was probed by the upload trigger already, and that probe is
-    // reused. The probe takes a few range reads (about 1s at most), and runs alongside the
-    // transcript and the embedding, which take longer.
+    // Neither fails the mutation. Existing articles are left to the backfill. The probe takes
+    // a few range reads (about 1s at most), and runs alongside the transcript and the
+    // embedding, which take longer.
+    //
+    // A new VIDEO article also starts the Transcoder job for its thumbnail and preview, sized
+    // by the same probe. Variants are made for articles only, so a video that is only searched
+    // for gets none. The job is not awaited, so the mutation never waits for it or fails
+    // because of it.
     const attachmentMetadataApplied = articlePromise.then(
       async ({ articleId, isNew }) => {
         if (!isNew) return;
@@ -255,6 +260,8 @@ export default {
         const attachmentMetadata = await probeAttachmentMetadataOrReport(
           mediaEntry
         );
+        if (articleType === 'VIDEO')
+          startVideoVariantJob(mediaEntry, attachmentMetadata);
         if (!attachmentMetadata) return;
 
         // Transcript and embedding partial-update this article concurrently

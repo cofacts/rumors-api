@@ -4,7 +4,6 @@ import {
   startVideoVariantJob,
   getPreviewHeight,
   getVideoVariantJobConfig,
-  PROBE_RETRY_DELAY_MS,
 } from '../videoVariants';
 
 const mockCreateJob = jest.fn();
@@ -21,11 +20,6 @@ jest.mock('util/mediaManager', () => ({
   __esModule: true,
   VIDEO_THUMBNAIL: 'jpg240h0000000000.jpeg',
   VIDEO_PREVIEW: 'sprite0000000000.jpeg',
-}));
-
-const mockProbe = jest.fn();
-jest.mock('util/mediaMetadata', () => ({
-  probeAttachmentMetadataOrReport: (...args) => mockProbe(...args),
 }));
 
 const bucket = { name: 'test-bucket' };
@@ -55,7 +49,6 @@ beforeEach(() => {
   mockCreateJob.mockResolvedValue([
     { name: 'projects/p/locations/asia-east1/jobs/job-1', state: 'PENDING' },
   ]);
-  mockProbe.mockResolvedValue({ width: 640, height: 360, duration: 90000 });
 });
 
 afterEach(() => {
@@ -141,66 +134,41 @@ describe('startVideoVariantJob', () => {
       .spriteHeightPixels;
 
   it('does nothing unless VIDEO_VARIANT_JOBS_ENABLED is set', async () => {
-    expect(await startVideoVariantJob(videoEntry())).toBe(null);
-    expect(mockProbe).not.toHaveBeenCalled();
+    expect(
+      await startVideoVariantJob(videoEntry(), { width: 640, height: 360 })
+    ).toBe(null);
     expect(mockCreateJob).not.toHaveBeenCalled();
   });
 
-  it('probes the video, then sizes the preview by its orientation', async () => {
+  it('sizes the preview by the orientation in the given metadata', async () => {
     process.env.VIDEO_VARIANT_JOBS_ENABLED = 'true';
-    mockProbe.mockResolvedValueOnce({
+
+    const job = await startVideoVariantJob(videoEntry(), {
       width: 540,
       height: 960,
       duration: 55300,
     });
-    const entry = videoEntry();
 
-    const job = await startVideoVariantJob(entry);
-
-    expect(mockProbe).toHaveBeenCalledWith(entry);
     expect(job.name).toBe('projects/p/locations/asia-east1/jobs/job-1');
     expect(previewHeight()).toBe(290);
   });
 
-  it('retries a temporary probe failure once, then sizes the preview by its result', async () => {
+  it('still creates a job with the landscape height when the probe failed', async () => {
     process.env.VIDEO_VARIANT_JOBS_ENABLED = 'true';
-    jest.useFakeTimers();
-    mockProbe
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ width: 540, height: 960, duration: 55300 });
 
-    const promise = startVideoVariantJob(videoEntry());
-    await jest.advanceTimersByTimeAsync(PROBE_RETRY_DELAY_MS);
-    await promise;
+    const job = await startVideoVariantJob(videoEntry(), null);
 
-    expect(mockProbe).toHaveBeenCalledTimes(2);
-    expect(previewHeight()).toBe(290);
-    jest.useRealTimers();
-  });
-
-  it('still creates a job with the landscape height when the retry fails too', async () => {
-    process.env.VIDEO_VARIANT_JOBS_ENABLED = 'true';
-    jest.useFakeTimers();
-    mockProbe.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
-
-    const promise = startVideoVariantJob(videoEntry());
-    await jest.advanceTimersByTimeAsync(PROBE_RETRY_DELAY_MS);
-    const job = await promise;
-
-    expect(mockProbe).toHaveBeenCalledTimes(2);
     expect(job.name).toBe('projects/p/locations/asia-east1/jobs/job-1');
     expect(previewHeight()).toBe(180);
-    jest.useRealTimers();
   });
 
   it('uses the landscape height when the probe found no width or height', async () => {
     process.env.VIDEO_VARIANT_JOBS_ENABLED = 'true';
-    mockProbe.mockResolvedValueOnce({
+
+    await startVideoVariantJob(videoEntry(), {
       duration: 55300,
       error: { code: 'MISSING_DIMENSIONS' },
     });
-
-    await startVideoVariantJob(videoEntry());
 
     expect(previewHeight()).toBe(180);
   });
@@ -213,7 +181,7 @@ describe('startVideoVariantJob', () => {
       .spyOn(console, 'error')
       .mockImplementation(() => {});
 
-    expect(await startVideoVariantJob(videoEntry())).toBe(null);
+    expect(await startVideoVariantJob(videoEntry(), null)).toBe(null);
     expect(rollbar.error).toHaveBeenCalledWith(
       'Video variant job creation failed',
       error,

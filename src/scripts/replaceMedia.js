@@ -1,8 +1,8 @@
 /**
  * Given articleId and URL, replace the media with the content the URL points to.
  *
- * The new file's attachmentMetadata is probed and replaces the old one. A new video also gets
- * its thumbnail and preview from the Transcoder job that uploadMedia starts.
+ * The new file's attachmentMetadata is probed and replaces the old one. A VIDEO article also
+ * gets a Transcoder job for the new file's thumbnail and preview, sized by that probe.
  */
 
 import 'dotenv/config';
@@ -11,6 +11,7 @@ import client from 'util/client';
 import mediaManager from 'util/mediaManager';
 import { uploadMedia } from 'graphql/util';
 import { probeAttachmentMetadataOrReport } from 'util/mediaMetadata';
+import { startVideoVariantJob } from 'util/videoVariants';
 
 /**
  * uploadMedia, resolving only when the file is at its final path, so that it can be probed.
@@ -79,6 +80,8 @@ async function replaceMedia({ articleId, url, force = false } = {}) {
   const attachmentMetadata = await probeAttachmentMetadataOrReport(
     newMediaEntry
   );
+  if (article.articleType === 'VIDEO')
+    await startVideoVariantJob(newMediaEntry, attachmentMetadata);
 
   console.info(
     `Article ${articleId} attachment hash: ${

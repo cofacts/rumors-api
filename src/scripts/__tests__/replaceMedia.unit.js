@@ -8,6 +8,7 @@ import client from 'util/client';
 import mediaManager from 'util/mediaManager';
 import { uploadMedia } from 'graphql/util';
 import { probeAttachmentMetadataOrReport } from 'util/mediaMetadata';
+import { startVideoVariantJob } from 'util/videoVariants';
 import replaceMedia from '../replaceMedia';
 
 jest.mock('util/mediaManager', () => ({
@@ -17,6 +18,9 @@ jest.mock('util/mediaManager', () => ({
 jest.mock('graphql/util', () => ({ uploadMedia: jest.fn() }));
 jest.mock('util/mediaMetadata', () => ({
   probeAttachmentMetadataOrReport: jest.fn(),
+}));
+jest.mock('util/videoVariants', () => ({
+  startVideoVariantJob: jest.fn(),
 }));
 
 /** uploadMedia resolves to the entry, and reports later that the upload stopped */
@@ -35,6 +39,10 @@ const fixtures = {
     articleType: 'IMAGE',
     attachmentMetadata: { width: 100, height: 100 },
   },
+  '/articles/doc/replace-media-video': {
+    attachmentHash: 'old-video-hash',
+    articleType: 'VIDEO',
+  },
 };
 
 describe('replaceMedia (unit)', () => {
@@ -43,6 +51,7 @@ describe('replaceMedia (unit)', () => {
     mediaManager.get.mockReset();
     uploadMedia.mockReset();
     probeAttachmentMetadataOrReport.mockReset();
+    startVideoVariantJob.mockReset();
   });
   afterEach(() => unloadFixtures(fixtures));
 
@@ -75,6 +84,8 @@ describe('replaceMedia (unit)', () => {
     );
     // The new file is probed after its upload stops
     expect(probeAttachmentMetadataOrReport).toHaveBeenCalledWith(newEntry);
+    // Only a VIDEO article gets a Transcoder job
+    expect(startVideoVariantJob).not.toHaveBeenCalled();
 
     await client.indices.refresh({ index: 'articles' });
     const { _source } = await client.get({
@@ -106,5 +117,20 @@ describe('replaceMedia (unit)', () => {
     expect(_source.attachmentHash).toBe('forced-hash');
     // The old file's metadata is removed, for the backfill to probe again
     expect(_source.attachmentMetadata).toBeUndefined();
+  });
+
+  it('starts a Transcoder job for the new file of a VIDEO article', async () => {
+    mediaManager.get.mockResolvedValue(null);
+    const newEntry = mockUpload('new-video-hash');
+    const metadata = { width: 540, height: 960, duration: 55300 };
+    probeAttachmentMetadataOrReport.mockResolvedValue(metadata);
+
+    await replaceMedia({
+      articleId: 'replace-media-video',
+      url: 'http://x/new.mp4',
+      force: true,
+    });
+
+    expect(startVideoVariantJob).toHaveBeenCalledWith(newEntry, metadata);
   });
 });

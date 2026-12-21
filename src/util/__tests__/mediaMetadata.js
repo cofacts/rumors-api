@@ -5,8 +5,8 @@ import {
   toAttachmentMetadata,
   probeAttachmentMetadata,
   probeAttachmentMetadataOrReport,
-  clearProbeCache,
   PROBE_ERROR,
+  PROBE_RETRY_DELAY_MS,
 } from '../mediaMetadata';
 
 function videoResult({ general = {}, video } = {}) {
@@ -169,8 +169,6 @@ describe('probeAttachmentMetadata', () => {
 });
 
 describe('probeAttachmentMetadataOrReport', () => {
-  afterEach(() => clearProbeCache());
-
   /** A media entry whose probe gives `{ width: 40, height: 30 }` */
   function imageEntry(id = 'image-hash') {
     const content = fs.readFileSync(
@@ -188,48 +186,46 @@ describe('probeAttachmentMetadataOrReport', () => {
     };
   }
 
-  it('probes an upload once for every caller', async () => {
-    const entry = imageEntry();
-    const [first, second] = await Promise.all([
-      probeAttachmentMetadataOrReport(entry),
-      probeAttachmentMetadataOrReport(entry),
-    ]);
-    const third = await probeAttachmentMetadataOrReport(entry);
+  afterEach(() => jest.useRealTimers());
 
-    expect(first).toEqual({ width: 40, height: 30 });
-    expect(second).toBe(first);
-    expect(third).toBe(first);
-    expect(entry.getMetadata).toHaveBeenCalledTimes(1);
-  });
-
-  it('probes again after a temporary failure', async () => {
-    const consoleError = jest
-      .spyOn(console, 'error')
-      .mockImplementation(() => {});
-    const entry = imageEntry();
-    entry.getMetadata.mockRejectedValueOnce(new Error('503'));
-
-    expect(await probeAttachmentMetadataOrReport(entry)).toBeNull();
-    expect(await probeAttachmentMetadataOrReport(entry)).toEqual({
+  it('resolves to the probed metadata', async () => {
+    expect(await probeAttachmentMetadataOrReport(imageEntry())).toEqual({
       width: 40,
       height: 30,
     });
-    expect(entry.getMetadata).toHaveBeenCalledTimes(2);
-    consoleError.mockRestore();
   });
 
-  it('reports a temporary failure to Rollbar and resolves to null', async () => {
+  it('retries a temporary failure once', async () => {
+    jest.useFakeTimers();
+    const entry = imageEntry();
+    entry.getMetadata.mockRejectedValueOnce(new Error('503'));
+
+    const promise = probeAttachmentMetadataOrReport(entry);
+    await jest.advanceTimersByTimeAsync(PROBE_RETRY_DELAY_MS);
+
+    expect(await promise).toEqual({ width: 40, height: 30 });
+    expect(entry.getMetadata).toHaveBeenCalledTimes(2);
+    expect(rollbar.error).not.toHaveBeenCalled();
+  });
+
+  it('reports to Rollbar and resolves to null when the retry fails too', async () => {
+    jest.useFakeTimers();
     const consoleError = jest
       .spyOn(console, 'error')
       .mockImplementation(() => {});
     const error = new Error('range read failed');
+    const getMetadata = jest.fn().mockRejectedValue(error);
     const entry = {
       id: 'video-hash',
       type: 'video',
-      getFile: () => ({ getMetadata: jest.fn().mockRejectedValue(error) }),
+      getFile: () => ({ getMetadata }),
     };
 
-    expect(await probeAttachmentMetadataOrReport(entry)).toBeNull();
+    const promise = probeAttachmentMetadataOrReport(entry);
+    await jest.advanceTimersByTimeAsync(PROBE_RETRY_DELAY_MS);
+
+    expect(await promise).toBeNull();
+    expect(getMetadata).toHaveBeenCalledTimes(2);
     expect(rollbar.error).toHaveBeenCalledWith(
       'Media metadata probe failed',
       error,
