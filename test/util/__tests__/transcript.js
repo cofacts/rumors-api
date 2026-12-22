@@ -1,12 +1,12 @@
 // Makes sure that the check integration tests use on real Gemini transcripts tolerates
 // wording differences, but not a transcript that is cut off, misses a long clause, or is
 // about something else.
-import { getTranscriptCoverage } from 'util/transcript';
 import {
   AUDIO_TEST_TRANSCRIPTS,
   MIN_TRANSCRIPT_COVERAGE,
   VIDEO_SUBTITLES_ONLY_TRANSCRIPTS,
-} from '../__fixtures__/util/transcripts';
+} from 'graphql/__fixtures__/util/transcripts';
+import { getTranscriptCoverage } from '../transcript';
 
 const [AUDIO_TEXT] = AUDIO_TEST_TRANSCRIPTS;
 const [VIDEO_TEXT] = VIDEO_SUBTITLES_ONLY_TRANSCRIPTS;
