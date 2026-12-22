@@ -288,12 +288,18 @@ if (process.env.GCS_BUCKET_NAME) {
       ).toBeGreaterThan(MIN_TRANSCRIPT_COVERAGE);
 
       // Key facts that should be always included.
-      expect(text).toMatch(/賣的葉黃[素樹]軟糖|卖的叶黄[素树]软糖/);
+      // Gemini sometimes puts a space between every character.
+      const textWithoutSpaces = text.replace(/\s/g, '');
+      expect(textWithoutSpaces).toMatch(
+        /賣的葉黃[素樹]軟糖|卖的叶黄[素树]软糖/
+      );
       // Gemini may write the price in Arabic or Chinese numerals.
-      expect(text).toMatch(
+      expect(textWithoutSpaces).toMatch(
         /含[運运][費费]是(1,?280|一二八[零〇]|一千二百八十)/
       );
-      expect(text).toMatch(/達到就會有額外的獎金|达到就会有额外的奖金/);
+      expect(textWithoutSpaces).toMatch(
+        /達到就會有額外的獎金|达到就会有额外的奖金/
+      );
 
       // Cleanup
       await client.delete({

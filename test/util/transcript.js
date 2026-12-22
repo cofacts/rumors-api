@@ -14,8 +14,9 @@ function toCharacters(text) {
  *
  * Generative models word the same media slightly differently each time (homophones,
  * dropped filler words, "妳" or "你"), so exact phrases fail at random. This measures
- * the whole text instead: a few different characters cost little, while a missing
- * sentence or a transcript of something else does not pass.
+ * the whole text instead: a few different characters or a short missing clause cost
+ * little, while a cut-off transcript or one of something else scores low. It does not
+ * tell if a number or a name is wrong, so check key facts separately.
  *
  * @param {string} transcript
  * @param {string[]} references - Acceptable full texts, such as the Traditional and the

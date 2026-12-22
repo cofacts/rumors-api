@@ -1,5 +1,6 @@
 // Makes sure that the check integration tests use on real Gemini transcripts tolerates
-// wording differences, but not missing or wrong content.
+// wording differences, but not a transcript that is cut off, misses a long clause, or is
+// about something else.
 import { getTranscriptCoverage } from 'util/transcript';
 import {
   AUDIO_TEST_TRANSCRIPTS,
@@ -40,6 +41,11 @@ describe('getTranscriptCoverage', () => {
     ['is about something else', VIDEO_TEXT],
     ['stops before the end', AUDIO_TEXT.split('，').slice(0, 8).join('，')],
     ['misses the beginning', AUDIO_TEXT.split('，').slice(3).join('，')],
+    // Close to the threshold
+    [
+      'misses a long clause',
+      AUDIO_TEXT.replace('所以才希望你能夠幫我一組就好了', ''),
+    ],
   ])('rejects a transcript that %s', (_, transcript) => {
     expect(
       getTranscriptCoverage(transcript, AUDIO_TEST_TRANSCRIPTS)
