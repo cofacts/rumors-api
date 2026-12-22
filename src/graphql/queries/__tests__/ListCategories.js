@@ -1,9 +1,21 @@
 import gql from 'util/GraphQL';
+import client from 'util/client';
 import { loadFixtures, unloadFixtures } from 'util/fixtures';
 import fixtures from '../__fixtures__/ListCategories';
 
 describe('ListCategories', () => {
-  beforeAll(() => loadFixtures(fixtures));
+  beforeAll(async () => {
+    await loadFixtures(fixtures);
+
+    // Without orderBy, cursors hold `_shard_doc`, the position of the doc in the index.
+    // It changes when Elasticsearch merges segments in the background, e.g. to drop
+    // docs deleted by previous test suites. Merge now so that it does not happen
+    // between getting a cursor and using it.
+    await client.indices.forcemerge({
+      index: 'categories',
+      max_num_segments: 1,
+    });
+  });
 
   const getCursor = async (id) => {
     const {

@@ -2,7 +2,12 @@ import { Storage } from '@google-cloud/storage';
 import path from 'path';
 import langfuse from 'util/langfuse';
 import client from 'util/client';
+import { getTranscriptCoverage } from 'util/transcript';
 import { uploadMedia } from 'graphql/util';
+import {
+  AUDIO_TEST_TRANSCRIPTS,
+  MIN_TRANSCRIPT_COVERAGE,
+} from 'graphql/__fixtures__/util/transcripts';
 import genAITranscript from '../genAITranscript';
 
 // Integration tests - uses real Google APIs
@@ -224,9 +229,10 @@ if (process.env.GCS_BUCKET_NAME) {
         id: articleId,
       });
 
-      expect(updatedArticle.text).toMatch(
-        /幫我捧場一組我兼職|帮我捧场一组我兼职/
-      );
+      // The text differs a bit every time, but most of what is said should be there
+      expect(
+        getTranscriptCoverage(updatedArticle.text, AUDIO_TEST_TRANSCRIPTS)
+      ).toBeGreaterThan(MIN_TRANSCRIPT_COVERAGE);
       expect(updatedArticle.text).toMatch(/葉黃[素樹]軟糖|叶黄[素树]软糖/);
     }, 120000);
   });

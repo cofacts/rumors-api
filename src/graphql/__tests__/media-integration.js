@@ -10,6 +10,24 @@ import delayForMs from 'util/delayForMs';
 import { getReplyRequestId } from 'graphql/mutations/CreateOrUpdateReplyRequest';
 import replaceMedia from 'scripts/replaceMedia';
 
+// Media URLs are only fetched from public addresses, but the file server below is on
+// loopback. Here, make the agents that check each connection allow loopback, and only
+// loopback. Refusing non-public addresses is tested in util/safeMediaUrl and
+// ListArticles-mediaUrl; fetching from a public URL is tested in createTranscript.
+jest.mock('util/safeMediaUrl', () => {
+  const actual = jest.requireActual('util/safeMediaUrl');
+  return {
+    ...actual,
+    createSafeMediaRequest: async (mediaUrl) =>
+      actual.createSafeMediaRequest(
+        mediaUrl,
+        await actual.createSafeAgents({
+          filter: (address, { range }) => range === 'loopback',
+        })
+      ),
+  };
+});
+
 /**
  * Deletes the article CreateMediaArticle made for `user`, with its ydoc and
  * reply request. Missing docs are ignored (e.g. no ydoc when the transcript
