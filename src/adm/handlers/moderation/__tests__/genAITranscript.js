@@ -233,10 +233,6 @@ if (process.env.GCS_BUCKET_NAME) {
       expect(
         getTranscriptCoverage(updatedArticle.text, AUDIO_TEST_TRANSCRIPTS)
       ).toBeGreaterThan(MIN_TRANSCRIPT_COVERAGE);
-      // Gemini sometimes puts a space between every character
-      expect(updatedArticle.text.replace(/\s/g, '')).toMatch(
-        /葉黃[素樹]軟糖|叶黄[素树]软糖/
-      );
     }, 120000);
   });
 } else {

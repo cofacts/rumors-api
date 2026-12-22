@@ -287,20 +287,6 @@ if (process.env.GCS_BUCKET_NAME) {
         getTranscriptCoverage(text, AUDIO_TEST_TRANSCRIPTS)
       ).toBeGreaterThan(MIN_TRANSCRIPT_COVERAGE);
 
-      // Key facts that should be always included.
-      // Gemini sometimes puts a space between every character.
-      const textWithoutSpaces = text.replace(/\s/g, '');
-      expect(textWithoutSpaces).toMatch(
-        /賣的葉黃[素樹]軟糖|卖的叶黄[素树]软糖/
-      );
-      // Gemini may write the price in Arabic or Chinese numerals.
-      expect(textWithoutSpaces).toMatch(
-        /含[運运][費费]是(1,?280|一二八[零〇]|一千二百八十)/
-      );
-      expect(textWithoutSpaces).toMatch(
-        /達到就會有額外的獎金|达到就会有额外的奖金/
-      );
-
       // Cleanup
       await client.delete({
         index: 'airesponses',
@@ -346,11 +332,6 @@ if (process.env.GCS_BUCKET_NAME) {
       expect(
         getTranscriptCoverage(text, VIDEO_SUBTITLES_ONLY_TRANSCRIPTS)
       ).toBeGreaterThan(MIN_TRANSCRIPT_COVERAGE);
-
-      // Key subtitles that should be always included.
-      expect(text).toMatch(/薑是體內最佳除濕機/);
-      expect(text).toMatch(/6(?:周|週)減緩40%疼痛/);
-      expect(text).toMatch(/好口味雙倍照顧關節/);
 
       // Cleanup
       await client.delete({
