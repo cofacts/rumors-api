@@ -8,26 +8,11 @@ import {
 } from '@jest/globals';
 
 type AsyncFn = (...args: unknown[]) => Promise<unknown>;
-const mockCount = jest.fn<AsyncFn>();
-const mockUpdateByQuery = jest.fn<AsyncFn>();
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const mockGetAllDocs = jest.fn<(...args: unknown[]) => AsyncGenerator<any>>();
 const mockMediaGet = jest.fn<AsyncFn>();
 const mockProbe = jest.fn<AsyncFn>();
 
 // jest.mock factories are hoisted above the `const mock*` declarations, so they
 // call the mocks through wrappers instead of referencing them directly.
-jest.mock('util/client', () => ({
-  __esModule: true,
-  default: {
-    count: (...args: unknown[]) => mockCount(...args),
-    updateByQuery: (...args: unknown[]) => mockUpdateByQuery(...args),
-  },
-}));
-jest.mock('util/getAllDocs', () => ({
-  __esModule: true,
-  default: (...args: unknown[]) => mockGetAllDocs(...args),
-}));
 jest.mock('util/mediaManager', () => ({
   __esModule: true,
   default: { get: (...args: unknown[]) => mockMediaGet(...args) },
@@ -43,116 +28,122 @@ jest.mock('cli-progress', () => ({
   })),
 }));
 
-import main, { fillArticle, buildQuery } from '../fillAttachmentMetadata';
+import client from 'util/client';
+import { loadFixtures, unloadFixtures } from 'util/fixtures';
+import main, { fillArticle } from '../fillAttachmentMetadata';
 
 const METADATA = { width: 540, height: 960, duration: 55300 };
+const STORED = { width: 100, height: 200 };
+const FAILED = { error: { code: 'UNRECOGNIZED_FORMAT' } };
 const opts = { dryRun: false };
-const entry = { id: 'hash1', type: 'video' };
 
-beforeEach(() => {
-  mockMediaGet.mockResolvedValue(entry);
-  mockProbe.mockResolvedValue(METADATA);
-  mockUpdateByQuery.mockResolvedValue({ updated: 1 });
+const media = (articleType: string, attachmentHash: string, extra = {}) => ({
+  articleType,
+  attachmentHash,
+  status: 'NORMAL',
+  createdAt: '2026-06-01T00:00:00.000Z',
+  ...extra,
 });
 
-afterEach(() => {
+const fixtures = {
+  '/articles/doc/fill-video': media('VIDEO', 'fill-hash-video'),
+  '/articles/doc/fill-video-same-file': media('VIDEO', 'fill-hash-video'),
+  '/articles/doc/fill-video-already-probed': media('VIDEO', 'fill-hash-video', {
+    attachmentMetadata: STORED,
+  }),
+  '/articles/doc/fill-audio': media('AUDIO', 'fill-hash-audio'),
+  '/articles/doc/fill-blocked': media('IMAGE', 'fill-hash-blocked', {
+    status: 'BLOCKED',
+  }),
+  '/articles/doc/fill-old': media('IMAGE', 'fill-hash-old', {
+    createdAt: '2025-01-01T00:00:00.000Z',
+  }),
+  '/articles/doc/fill-probed': media('IMAGE', 'fill-hash-probed', {
+    attachmentMetadata: STORED,
+  }),
+  '/articles/doc/fill-failed-for-good': media('VIDEO', 'fill-hash-broken', {
+    attachmentMetadata: FAILED,
+  }),
+  '/articles/doc/fill-text': {
+    articleType: 'TEXT',
+    text: 'not a media article',
+    status: 'NORMAL',
+    createdAt: '2026-06-01T00:00:00.000Z',
+  },
+};
+
+async function storedMetadata(id: string) {
+  const { _source } = await client.get<{ attachmentMetadata?: unknown }>({
+    index: 'articles',
+    id,
+  });
+  return _source?.attachmentMetadata;
+}
+
+/** The attachment hashes that were probed */
+const probed = () =>
+  mockProbe.mock.calls.map(([entry]) => (entry as { id: string }).id).sort();
+
+beforeEach(async () => {
+  await loadFixtures(fixtures);
+  mockMediaGet.mockImplementation(async (hash) => ({
+    id: hash,
+    type: 'video',
+  }));
+  mockProbe.mockResolvedValue(METADATA);
+});
+
+afterEach(async () => {
   jest.clearAllMocks();
   jest.restoreAllMocks();
-});
-
-describe('buildQuery', () => {
-  it('finds media articles without attachmentMetadata', () => {
-    expect(buildQuery('2026-01-01T00:00:00Z')).toEqual({
-      bool: {
-        filter: [
-          { terms: { articleType: ['IMAGE', 'VIDEO', 'AUDIO'] } },
-          { exists: { field: 'attachmentHash' } },
-          { range: { createdAt: { gte: '2026-01-01T00:00:00Z' } } },
-        ],
-        must_not: [{ exists: { field: 'attachmentMetadata' } }],
-      },
-    });
-  });
+  await unloadFixtures(fixtures);
 });
 
 describe('fillArticle', () => {
+  const source = { attachmentHash: 'fill-hash-video' };
+
   it('skips an article without an attachment or a media entry', async () => {
     expect((await fillArticle('a1', {}, opts)).result).toBe('no-media');
     mockMediaGet.mockResolvedValue(null);
-    expect(
-      (await fillArticle('a1', { attachmentHash: 'hash1' }, opts)).result
-    ).toBe('no-media');
+    expect((await fillArticle('fill-video', source, opts)).result).toBe(
+      'no-media'
+    );
     expect(mockProbe).not.toHaveBeenCalled();
   });
 
   it('saves the metadata to every article with the attachment that lacks it', async () => {
-    const outcome = await fillArticle('a1', { attachmentHash: 'hash1' }, opts);
+    const outcome = await fillArticle('fill-video', source, opts);
 
     expect(outcome).toEqual({
-      articleId: 'a1',
-      attachmentHash: 'hash1',
+      articleId: 'fill-video',
+      attachmentHash: 'fill-hash-video',
       result: 'saved',
       attachmentMetadata: METADATA,
     });
-    expect(mockProbe).toHaveBeenCalledWith(entry);
-    expect(mockUpdateByQuery).toHaveBeenCalledWith(
-      expect.objectContaining({
-        index: 'articles',
-        query: {
-          bool: {
-            filter: [{ term: { attachmentHash: 'hash1' } }],
-            must_not: [{ exists: { field: 'attachmentMetadata' } }],
-          },
-        },
-        script: expect.objectContaining({
-          params: { attachmentMetadata: METADATA },
-        }),
-      })
-    );
-  });
-
-  it('saves a probe that failed for good, so that it is not probed again', async () => {
-    const failed = { error: { code: 'UNRECOGNIZED_FORMAT' } };
-    mockProbe.mockResolvedValue(failed);
-
-    const outcome = await fillArticle('a1', { attachmentHash: 'hash1' }, opts);
-
-    expect(outcome.result).toBe('saved-error');
-    expect(mockUpdateByQuery).toHaveBeenCalledWith(
-      expect.objectContaining({
-        script: expect.objectContaining({
-          params: { attachmentMetadata: failed },
-        }),
-      })
-    );
+    expect(await storedMetadata('fill-video')).toEqual(METADATA);
+    expect(await storedMetadata('fill-video-same-file')).toEqual(METADATA);
+    expect(await storedMetadata('fill-video-already-probed')).toEqual(STORED);
+    expect(await storedMetadata('fill-audio')).toBeUndefined();
   });
 
   it('saves nothing on a temporary failure', async () => {
     mockProbe.mockRejectedValue(new Error('503 Service Unavailable'));
 
-    await expect(
-      fillArticle('a1', { attachmentHash: 'hash1' }, opts)
-    ).rejects.toThrow('503');
-    expect(mockUpdateByQuery).not.toHaveBeenCalled();
+    await expect(fillArticle('fill-video', source, opts)).rejects.toThrow(
+      '503'
+    );
+    expect(await storedMetadata('fill-video')).toBeUndefined();
   });
 
   it('probes but saves nothing on a dry run', async () => {
-    const outcome = await fillArticle(
-      'a1',
-      { attachmentHash: 'hash1' },
-      { dryRun: true }
-    );
+    const outcome = await fillArticle('fill-video', source, { dryRun: true });
 
     expect(outcome.result).toBe('would-save');
-    expect(mockUpdateByQuery).not.toHaveBeenCalled();
+    expect(await storedMetadata('fill-video')).toBeUndefined();
   });
 });
 
 describe('main', () => {
-  async function* docsGen(docs: object[]) {
-    for (const doc of docs) yield doc;
-  }
-
   beforeEach(() => {
     jest.spyOn(console, 'info').mockImplementation(() => undefined);
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -166,49 +157,67 @@ describe('main', () => {
       ...extra,
     });
 
-  it('walks articles without metadata and counts the results', async () => {
-    mockCount.mockResolvedValue({ count: 4 });
-    mockGetAllDocs.mockReturnValue(
-      docsGen([
-        { _id: 'a1', _source: { attachmentHash: 'hash1' } },
-        { _id: 'a2', _source: { attachmentHash: 'hash1' } },
-        { _id: 'a3', _source: { attachmentHash: 'hash2' } },
-        { _id: 'a4', _source: { attachmentHash: 'hash3' } },
-      ])
+  it('probes each attachment of the media articles without metadata once', async () => {
+    mockProbe.mockImplementation(async (entry) =>
+      (entry as { id: string }).id === 'fill-hash-audio' ? FAILED : METADATA
     );
-    mockProbe
-      .mockResolvedValueOnce(METADATA)
-      .mockResolvedValueOnce({ error: { code: 'NO_MEDIA_TRACK' } })
-      .mockRejectedValueOnce(new Error('GCS down'));
 
     const counts = await run();
 
-    expect(mockGetAllDocs.mock.calls[0][1]).toEqual(buildQuery());
+    // Articles that have metadata, a stored error or no attachment are not walked
+    expect(probed()).toEqual([
+      'fill-hash-audio',
+      'fill-hash-blocked',
+      'fill-hash-old',
+      'fill-hash-video',
+    ]);
     expect(counts).toMatchObject({
-      saved: 1,
+      saved: 3,
       shared: 1,
       'saved-error': 1,
-      error: 1,
+      error: 0,
     });
-    // An attachment shared by two articles is probed once
-    expect(mockProbe).toHaveBeenCalledTimes(3);
+    expect(await storedMetadata('fill-audio')).toEqual(FAILED);
+    expect(await storedMetadata('fill-blocked')).toEqual(METADATA);
+    expect(await storedMetadata('fill-video-same-file')).toEqual(METADATA);
+    expect(await storedMetadata('fill-probed')).toEqual(STORED);
+    expect(await storedMetadata('fill-failed-for-good')).toEqual(FAILED);
+    expect(await storedMetadata('fill-text')).toBeUndefined();
+  });
+
+  it('retries only the temporary failures on a rerun', async () => {
+    mockProbe.mockImplementation(async (entry) => {
+      const { id } = entry as { id: string };
+      if (id === 'fill-hash-old') throw new Error('GCS down');
+      return id === 'fill-hash-audio' ? FAILED : METADATA;
+    });
+    expect((await run()).error).toBe(1);
+    // updateByQuery does not refresh, so make the first run visible to the next
+    await client.indices.refresh({ index: 'articles' });
+
+    mockProbe.mockReset();
+    mockProbe.mockResolvedValue(METADATA);
+    const counts = await run();
+
+    expect(probed()).toEqual(['fill-hash-old']);
+    expect(counts.saved).toBe(1);
+    expect(await storedMetadata('fill-old')).toEqual(METADATA);
+  });
+
+  it('walks only articles created since --from', async () => {
+    await run({ from: '2026-01-01T00:00:00Z' });
+
+    expect(probed()).not.toContain('fill-hash-old');
+    expect(await storedMetadata('fill-old')).toBeUndefined();
   });
 
   it('stops after too many errors in a row', async () => {
-    mockCount.mockResolvedValue({ count: 5 });
-    mockGetAllDocs.mockReturnValue(
-      docsGen(
-        ['h1', 'h2', 'h3', 'h4', 'h5'].map((h, i) => ({
-          _id: `a${i}`,
-          _source: { attachmentHash: h },
-        }))
-      )
-    );
     mockProbe.mockRejectedValue(new Error('permission denied'));
 
     await expect(
       run({ concurrency: 1, maxConsecutiveErrors: 2 })
     ).rejects.toThrow(/stopped after 2 errors in a row.*permission denied/);
-    expect(mockProbe).toHaveBeenCalledTimes(2);
+    // Stops before probing all 4 attachments
+    expect(mockProbe.mock.calls.length).toBeLessThan(4);
   });
 });

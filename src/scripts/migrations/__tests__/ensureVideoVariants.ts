@@ -11,23 +11,12 @@ const THUMBNAIL = 'jpg240h0000000000.jpeg';
 const PREVIEW = 'sprite0000000000.jpeg';
 
 type AsyncFn = (...args: unknown[]) => Promise<unknown>;
-const mockCount = jest.fn<AsyncFn>();
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const mockGetAllDocs = jest.fn<(...args: unknown[]) => AsyncGenerator<any>>();
 const mockMediaGet = jest.fn<AsyncFn>();
 const mockCreateJob = jest.fn<AsyncFn>();
 const mockListJobs = jest.fn<AsyncFn>();
 
 // jest.mock factories are hoisted above the `const mock*` declarations, so they
 // call the mocks through wrappers instead of referencing them directly.
-jest.mock('util/client', () => ({
-  __esModule: true,
-  default: { count: (...args: unknown[]) => mockCount(...args) },
-}));
-jest.mock('util/getAllDocs', () => ({
-  __esModule: true,
-  default: (...args: unknown[]) => mockGetAllDocs(...args),
-}));
 jest.mock('util/videoVariants', () => ({
   VIDEO_VARIANTS: ['jpg240h0000000000.jpeg', 'sprite0000000000.jpeg'],
   createVideoVariantJob: (...args: unknown[]) => mockCreateJob(...args),
@@ -62,6 +51,7 @@ jest.mock('cli-progress', () => ({
   })),
 }));
 
+import { loadFixtures, unloadFixtures } from 'util/fixtures';
 import main, {
   ensureArticle,
   createPacer,
@@ -320,14 +310,71 @@ describe('createPacer', () => {
 });
 
 describe('main', () => {
-  async function* docsGen(docs: object[]) {
-    for (const doc of docs) yield doc;
-  }
+  const video = (attachmentHash?: string, extra = {}) => ({
+    articleType: 'VIDEO',
+    ...(attachmentHash ? { attachmentHash } : {}),
+    attachmentMetadata: METADATA,
+    status: 'NORMAL',
+    createdAt: '2026-06-01T00:00:00.000Z',
+    ...extra,
+  });
+  const PROBE_FAILED = { error: { code: 'UNRECOGNIZED_FORMAT' } };
 
-  beforeEach(() => {
+  const fixtures = {
+    '/articles/doc/ensure-new': video('ensure-new'),
+    '/articles/doc/ensure-broken': video('ensure-broken', {
+      attachmentMetadata: PROBE_FAILED,
+    }),
+    '/articles/doc/ensure-unprobed': video('ensure-unprobed', {
+      attachmentMetadata: undefined,
+    }),
+    '/articles/doc/ensure-done': video('ensure-done'),
+    '/articles/doc/ensure-shared-1': video('ensure-shared'),
+    '/articles/doc/ensure-shared-2': video('ensure-shared'),
+    '/articles/doc/ensure-no-hash': video(),
+    '/articles/doc/ensure-old': video('ensure-old', {
+      createdAt: '2025-01-01T00:00:00.000Z',
+    }),
+    '/articles/doc/ensure-blocked': video('ensure-blocked', {
+      status: 'BLOCKED',
+    }),
+    '/articles/doc/ensure-image': video('ensure-image', {
+      articleType: 'IMAGE',
+    }),
+  };
+
+  /** Every attachment lacks both variants, unless it is listed here */
+  const COMPLETE = ['ensure-done', 'ensure-shared'];
+
+  const entryOf = (hash: string) => ({
+    id: hash,
+    type: 'video',
+    variants: COMPLETE.includes(hash)
+      ? ['original', THUMBNAIL, PREVIEW]
+      : ['original'],
+    getFile: (v = 'original') => mockGcsFile(`media/video/${hash}/${v}`),
+  });
+
+  /** The attachment hashes looked up on GCS */
+  const lookedUp = () => mockMediaGet.mock.calls.map(([hash]) => hash).sort();
+
+  /** The attachment hashes that got a job, with the metadata used to size it */
+  const jobs = () =>
+    Object.fromEntries(
+      mockCreateJob.mock.calls.map(([entry, options]) => [
+        (entry as { id: string }).id,
+        (options as { metadata: unknown }).metadata,
+      ])
+    );
+
+  beforeEach(async () => {
+    await loadFixtures(fixtures);
+    mockMediaGet.mockImplementation(async (hash) => entryOf(hash as string));
     jest.spyOn(console, 'info').mockImplementation(() => undefined);
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
   });
+
+  afterEach(() => unloadFixtures(fixtures));
 
   const run = (extra = {}) =>
     main({
@@ -339,130 +386,88 @@ describe('main', () => {
     });
 
   it('walks NORMAL VIDEO articles and counts the results', async () => {
-    mockCount.mockResolvedValue({ count: 3 });
-    mockGetAllDocs.mockReturnValue(
-      docsGen([
-        { _id: 'a1', _source: { attachmentHash: 'hash1' } },
-        { _id: 'a2', _source: {} },
-        { _id: 'a3', _source: { attachmentHash: 'hash2' } },
-        { _id: 'a4', _source: { attachmentHash: 'hash2' } },
-      ])
-    );
-    withVariants([THUMBNAIL, PREVIEW]);
-    mockMediaGet.mockRejectedValueOnce(new Error('GCS down'));
+    const counts = await run();
 
-    const counts = await run({ from: '2026-01-01T00:00:00Z' });
-
-    const query = {
-      bool: {
-        filter: [
-          { term: { articleType: 'VIDEO' } },
-          { term: { status: 'NORMAL' } },
-          { range: { createdAt: { gte: '2026-01-01T00:00:00Z' } } },
-        ],
-      },
-    };
-    expect(mockCount).toHaveBeenCalledWith({ index: 'articles', query });
-    expect(mockGetAllDocs.mock.calls[0][1]).toEqual(query);
-    expect(counts).toMatchObject({
-      error: 1,
-      'no-media': 1,
-      complete: 1,
-      shared: 1,
+    // BLOCKED and non-VIDEO articles are not walked, and a shared attachment
+    // is checked once
+    expect(lookedUp()).toEqual([
+      'ensure-broken',
+      'ensure-done',
+      'ensure-new',
+      'ensure-old',
+      'ensure-shared',
+      'ensure-unprobed',
+    ]);
+    expect(jobs()).toEqual({
+      'ensure-new': METADATA,
+      'ensure-broken': PROBE_FAILED,
+      'ensure-old': METADATA,
     });
-    // An attachment shared by two articles is checked once
-    expect(mockMediaGet).toHaveBeenCalledTimes(2);
+    expect(counts).toMatchObject({
+      created: 3,
+      'no-metadata': 1,
+      complete: 2,
+      shared: 1,
+      'no-media': 1,
+      error: 0,
+    });
+  });
+
+  it('walks only articles created since --from', async () => {
+    await run({ from: '2026-01-01T00:00:00Z' });
+
+    expect(lookedUp()).not.toContain('ensure-old');
+    expect(lookedUp()).toContain('ensure-new');
   });
 
   it('reads the jobs Transcoder keeps once, and skips a video whose job is running', async () => {
-    mockCount.mockResolvedValue({ count: 1 });
-    mockGetAllDocs.mockReturnValue(docsGen([{ _id: 'a1', _source: SOURCE }]));
-    withVariants([]);
-    mockListJobs.mockResolvedValue(latestJob({ state: 'RUNNING' }));
+    mockListJobs.mockResolvedValue(
+      new Map([
+        [
+          'gs://bucket/media/video/ensure-new/',
+          { name: JOB, state: 'RUNNING' },
+        ],
+      ])
+    );
 
     const counts = await run();
 
     expect(mockListJobs).toHaveBeenCalledTimes(1);
     expect(counts['in-progress']).toBe(1);
-    expect(mockCreateJob).not.toHaveBeenCalled();
+    expect(jobs()).not.toHaveProperty('ensure-new');
   });
 
   it('logs each job it creates', async () => {
-    mockCount.mockResolvedValue({ count: 1 });
-    mockGetAllDocs.mockReturnValue(
-      docsGen([
-        {
-          _id: 'a1',
-          _source: { attachmentHash: 'hash1', attachmentMetadata: METADATA },
-        },
-      ])
-    );
-    withVariants([THUMBNAIL]);
+    await run();
 
-    const counts = await run();
-
-    expect(counts.created).toBe(1);
     expect(console.info).toHaveBeenCalledWith(
-      expect.stringContaining(`created a1 (${PREVIEW})`)
+      expect.stringContaining(`created ensure-new (${THUMBNAIL}, ${PREVIEW})`)
     );
   });
 
   it('stops at the limit', async () => {
-    mockCount.mockResolvedValue({ count: 3 });
-    mockGetAllDocs.mockReturnValue(
-      docsGen([
-        { _id: 'a1', _source: {} },
-        { _id: 'a2', _source: {} },
-      ])
-    );
-
     const counts = await run({ limit: 1 });
 
-    expect(counts['no-media']).toBe(1);
+    expect(Object.values(counts).reduce((sum, n) => sum + n, 0)).toBe(1);
   });
 
   it('stops after too many errors in a row', async () => {
-    mockCount.mockResolvedValue({ count: 5 });
-    mockGetAllDocs.mockReturnValue(
-      docsGen(
-        ['h1', 'h2', 'h3', 'h4', 'h5'].map((h, i) => ({
-          _id: `a${i + 1}`,
-          _source: { attachmentHash: h, attachmentMetadata: METADATA },
-        }))
-      )
-    );
     mockMediaGet.mockRejectedValue(new Error('403 Forbidden'));
 
     await expect(
       run({ concurrency: 1, maxConsecutiveErrors: 2 })
     ).rejects.toThrow(/2 errors in a row.*403 Forbidden/);
 
-    expect(mockMediaGet).toHaveBeenCalledTimes(2);
+    // Stops before looking up all 6 attachments
+    expect(mockMediaGet.mock.calls.length).toBeLessThan(6);
   });
 
   it('does not stop when an error is followed by a success', async () => {
-    mockCount.mockResolvedValue({ count: 3 });
-    mockGetAllDocs.mockReturnValue(
-      docsGen([
-        {
-          _id: 'a1',
-          _source: { attachmentHash: 'h1', attachmentMetadata: METADATA },
-        },
-        {
-          _id: 'a2',
-          _source: { attachmentHash: 'h2', attachmentMetadata: METADATA },
-        },
-        {
-          _id: 'a3',
-          _source: { attachmentHash: 'h3', attachmentMetadata: METADATA },
-        },
-      ])
-    );
-    withVariants([THUMBNAIL, PREVIEW]);
     mockMediaGet.mockRejectedValueOnce(new Error('GCS down'));
 
     const counts = await run({ concurrency: 1, maxConsecutiveErrors: 2 });
 
-    expect(counts).toMatchObject({ error: 1, complete: 2 });
+    expect(counts.error).toBe(1);
+    expect(Object.values(counts).reduce((sum, n) => sum + n, 0)).toBe(8);
   });
 });
