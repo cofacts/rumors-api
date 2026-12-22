@@ -14,7 +14,6 @@ import {
 import {
   AUDIO_TEST_TRANSCRIPTS,
   MIN_TRANSCRIPT_COVERAGE,
-  VIDEO_SUBTITLES_ONLY_TRANSCRIPTS,
 } from '../__fixtures__/util/transcripts';
 
 describe('getAIResponse', () => {
@@ -330,7 +329,24 @@ if (process.env.GCS_BUCKET_NAME) {
 
       // Gemini may skip one of the short captions, but most of the subtitles should be there
       expect(
-        getTranscriptCoverage(text, VIDEO_SUBTITLES_ONLY_TRANSCRIPTS)
+        getTranscriptCoverage(text, [
+          // Without the footnote and the credits
+          `生薑抗關節炎，防軟骨磨損
+           薑是體內最佳除濕機
+           薑辣素促進血液循環，驅寒、暖身
+           提高代謝，達到瘦身效果
+           嫩薑切塊
+           鳳梨切塊
+           薑、鳳梨放入罐中
+           加入果醋
+           加入乾淨過濾水
+           薑辣素還可抗發炎，減緩關節炎疼痛
+           冷藏醃漬
+           1天食用60克生薑，更可防止關節炎導致軟骨磨損
+           研究發現退化性關節炎患者攝取薑萃取物，6周減緩40%疼痛
+           鳳梨酵素促進腸道健康，也有助減緩關節發炎
+           鳳梨香甜，生薑脆口，好口味雙倍照顧關節！`,
+        ])
       ).toBeGreaterThan(MIN_TRANSCRIPT_COVERAGE);
 
       // Cleanup

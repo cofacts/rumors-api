@@ -4,12 +4,10 @@
 import {
   AUDIO_TEST_TRANSCRIPTS,
   MIN_TRANSCRIPT_COVERAGE,
-  VIDEO_SUBTITLES_ONLY_TRANSCRIPTS,
 } from 'graphql/__fixtures__/util/transcripts';
 import { getTranscriptCoverage } from '../transcript';
 
 const [AUDIO_TEXT] = AUDIO_TEST_TRANSCRIPTS;
-const [VIDEO_TEXT] = VIDEO_SUBTITLES_ONLY_TRANSCRIPTS;
 
 describe('getTranscriptCoverage', () => {
   it.each([
@@ -38,7 +36,10 @@ describe('getTranscriptCoverage', () => {
 
   it.each([
     ['is empty', ''],
-    ['is about something else', VIDEO_TEXT],
+    [
+      'is about something else',
+      '薑是體內最佳除濕機，薑辣素促進血液循環，驅寒、暖身，提高代謝，達到瘦身效果，一天食用60克生薑，更可防止關節炎導致軟骨磨損，鳳梨酵素促進腸道健康，也有助減緩關節發炎。',
+    ],
     ['stops before the end', AUDIO_TEXT.split('，').slice(0, 8).join('，')],
     ['misses the beginning', AUDIO_TEXT.split('，').slice(3).join('，')],
     // Close to the threshold
