@@ -149,10 +149,13 @@ describe('listLatestVideoVariantJobs', () => {
 
     const latest = await listLatestVideoVariantJobs();
 
-    expect(mockListJobsAsync).toHaveBeenCalledWith({
-      parent: 'projects/test-project/locations/asia-east1',
-      pageSize: 100,
-    });
+    expect(mockListJobsAsync).toHaveBeenCalledWith(
+      {
+        parent: 'projects/test-project/locations/asia-east1',
+        pageSize: 100,
+      },
+      expect.anything()
+    );
     expect([...latest].map(([uri, j]) => [uri, j.name])).toEqual([
       ['gs://b/video/a/', 'j2'],
       ['gs://b/video/b/', 'j3'],
