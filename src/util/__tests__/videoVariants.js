@@ -4,6 +4,7 @@ import {
   startVideoVariantJob,
   getPreviewHeight,
   getVideoVariantJobConfig,
+  getVideoVariantOutputUri,
   listLatestVideoVariantJobs,
 } from '../videoVariants';
 
@@ -131,9 +132,11 @@ describe('createVideoVariantJob', () => {
 describe('listLatestVideoVariantJobs', () => {
   it('keeps the latest job of each output folder', async () => {
     process.env.GOOGLE_CLOUD_PROJECT = 'test-project';
-    const job = (name, outputUri, seconds, state) => ({
+    // `outputUri` is input only: Transcoder returns it empty, and the path in `config.output.uri`
+    const job = (name, uri, seconds, state) => ({
       name,
-      outputUri,
+      outputUri: '',
+      config: { output: { uri } },
       createTime: { seconds: String(seconds) },
       state,
     });
@@ -154,6 +157,33 @@ describe('listLatestVideoVariantJobs', () => {
       ['gs://b/video/a/', 'j2'],
       ['gs://b/video/b/', 'j3'],
     ]);
+  });
+
+  it('finds the job created for a media entry by its output folder', async () => {
+    await createVideoVariantJob(videoEntry());
+    const { job: request } = mockCreateJob.mock.calls[0][0];
+    // Transcoder moves the requested `outputUri` to `config.output.uri`
+    mockListJobsAsync.mockImplementation(async function* () {
+      yield {
+        name: 'j1',
+        outputUri: '',
+        config: { ...request.config, output: { uri: request.outputUri } },
+        createTime: { seconds: '100' },
+        state: 'PENDING',
+      };
+    });
+
+    const latest = await listLatestVideoVariantJobs();
+
+    expect(latest.get(getVideoVariantOutputUri(videoEntry()))?.name).toBe('j1');
+  });
+
+  it('ignores a job without an output folder', async () => {
+    mockListJobsAsync.mockImplementation(async function* () {
+      yield { name: 'j1', outputUri: '', config: null, state: 'PENDING' };
+    });
+
+    expect((await listLatestVideoVariantJobs()).size).toBe(0);
   });
 });
 
