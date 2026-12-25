@@ -18,7 +18,8 @@
     probe failed for good (`attachmentMetadata.error`): probing them again
     gives the same result.
   - A temporary failure (reading GCS, loading mediainfo.js) saves nothing,
-    and is counted as `error`; run the script again to retry those.
+    and is counted as `error`; run the script again to retry those. The exit
+    code is 1 when there are any.
   - After --max-consecutive-errors articles in a row end in `error`, the run
     stops: errors in a row point to the setup (credentials, bucket) rather
     than to the files.
@@ -284,8 +285,12 @@ if (require.main === module) {
     from: argv.from,
     maxConsecutiveErrors: argv['max-consecutive-errors'],
     dryRun: argv['dry-run'],
-  }).catch((e) => {
-    console.error(e);
-    process.exit(1);
-  });
+  })
+    .then((counts) => {
+      if (counts.error > 0) process.exitCode = 1;
+    })
+    .catch((e) => {
+      console.error(e);
+      process.exit(1);
+    });
 }
