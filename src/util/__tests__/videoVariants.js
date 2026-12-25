@@ -178,12 +178,31 @@ describe('listLatestVideoVariantJobs', () => {
     expect(latest.get(getVideoVariantOutputUri(videoEntry()))?.name).toBe('j1');
   });
 
-  it('ignores a job without an output folder', async () => {
-    mockListJobsAsync.mockImplementation(async function* () {
-      yield { name: 'j1', outputUri: '', config: null, state: 'PENDING' };
+  describe('when jobs have no output folder', () => {
+    const noOutput = { name: 'j1', outputUri: '', config: null };
+    const withOutput = {
+      name: 'j2',
+      outputUri: '',
+      config: { output: { uri: 'gs://b/video/a/' } },
+    };
+    let warn;
+    beforeEach(() => {
+      warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     });
+    afterEach(() => warn.mockRestore());
 
-    expect((await listLatestVideoVariantJobs()).size).toBe(0);
+    it.each([
+      ['warns when no listed job has one', [noOutput], 0, 1],
+      ['ignores only the jobs without one', [noOutput, withOutput], 1, 0],
+      ['does not warn when there are no jobs', [], 0, 0],
+    ])('%s', async (_, jobs, size, warnings) => {
+      mockListJobsAsync.mockImplementation(async function* () {
+        yield* jobs;
+      });
+
+      expect((await listLatestVideoVariantJobs()).size).toBe(size);
+      expect(warn).toHaveBeenCalledTimes(warnings);
+    });
   });
 });
 
