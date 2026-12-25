@@ -4,12 +4,15 @@ import {
   startVideoVariantJob,
   getPreviewHeight,
   getVideoVariantJobConfig,
+  listLatestVideoVariantJobs,
 } from '../videoVariants';
 
 const mockCreateJob = jest.fn();
+const mockListJobsAsync = jest.fn();
 jest.mock('@google-cloud/video-transcoder', () => ({
   TranscoderServiceClient: jest.fn().mockImplementation(() => ({
     createJob: mockCreateJob,
+    listJobsAsync: mockListJobsAsync,
     getProjectId: jest.fn().mockResolvedValue('key-project'),
     locationPath: (project, location) =>
       `projects/${project}/locations/${location}`,
@@ -76,6 +79,14 @@ describe('createVideoVariantJob', () => {
     });
   });
 
+  it('queues the job in batch mode when asked', async () => {
+    await createVideoVariantJob(videoEntry(), { batch: true });
+
+    expect(mockCreateJob.mock.calls[0][0].job.mode).toBe(
+      'PROCESSING_MODE_BATCH'
+    );
+  });
+
   it('makes the preview frames 290px high for a portrait video', async () => {
     await createVideoVariantJob(videoEntry(), {
       metadata: { width: 540, height: 960, duration: 55.3 },
@@ -114,6 +125,35 @@ describe('createVideoVariantJob', () => {
         ({ filePrefix, format }) => `${filePrefix}0000000000.${format}`
       )
     ).toEqual(['jpg240h0000000000.jpeg', 'sprite0000000000.jpeg']);
+  });
+});
+
+describe('listLatestVideoVariantJobs', () => {
+  it('keeps the latest job of each output folder', async () => {
+    process.env.GOOGLE_CLOUD_PROJECT = 'test-project';
+    const job = (name, outputUri, seconds, state) => ({
+      name,
+      outputUri,
+      createTime: { seconds: String(seconds) },
+      state,
+    });
+    mockListJobsAsync.mockImplementation(async function* () {
+      yield job('j1', 'gs://b/video/a/', 100, 'FAILED');
+      yield job('j2', 'gs://b/video/a/', 200, 'RUNNING');
+      yield job('j3', 'gs://b/video/b/', 300, 'SUCCEEDED');
+      yield job('j4', 'gs://b/video/b/', 50, 'FAILED');
+    });
+
+    const latest = await listLatestVideoVariantJobs();
+
+    expect(mockListJobsAsync).toHaveBeenCalledWith({
+      parent: 'projects/test-project/locations/asia-east1',
+      pageSize: 100,
+    });
+    expect([...latest].map(([uri, j]) => [uri, j.name])).toEqual([
+      ['gs://b/video/a/', 'j2'],
+      ['gs://b/video/b/', 'j3'],
+    ]);
   });
 });
 

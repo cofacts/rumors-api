@@ -7,6 +7,8 @@ export const VIDEO_VARIANTS = [VIDEO_THUMBNAIL, VIDEO_PREVIEW];
 
 const DEFAULT_TRANSCODER_LOCATION = 'asia-east1';
 
+/** @typedef {import('@google-cloud/video-transcoder').protos.google.cloud.video.transcoder.v1.IJob} TranscoderJob */
+
 /**
  * Height of each PREVIEW frame. Portrait frames are narrow, so they get more pixels to stay
  * sharp on phones; landscape frames stay small to keep the sprite sheet light. A video whose
@@ -90,33 +92,73 @@ function toGsUri(file) {
 }
 
 /**
- * Creates a Transcoder job that writes the missing VIDEO variants next to the original.
- * Does nothing when no variant is missing.
- *
  * @param {import('@cofacts/media-manager').MediaEntry} mediaEntry - a VIDEO media entry
- * @param {{ metadata?: import('util/mediaMetadata').AttachmentMetadata | null }} [options] -
- *   `metadata` is the display size of the video; null when it could not be probed
- * @returns {Promise<object | null>} the created job, or null when nothing was missing
+ * @returns {string} the folder a variant job writes to, next to the original
  */
-export async function createVideoVariantJob(
-  mediaEntry,
-  { metadata = null } = {}
-) {
-  if (VIDEO_VARIANTS.every((v) => mediaEntry.variants.includes(v))) return null;
+export function getVideoVariantOutputUri(mediaEntry) {
+  return toGsUri(mediaEntry.getFile()).replace(/original$/, '');
+}
 
-  const client = getTranscoderClient();
+async function getLocationPath(client) {
   const projectId =
     process.env.GOOGLE_CLOUD_PROJECT || (await client.getProjectId());
   const location =
     process.env.TRANSCODER_LOCATION || DEFAULT_TRANSCODER_LOCATION;
+  return client.locationPath(projectId, location);
+}
 
-  const inputUri = toGsUri(mediaEntry.getFile());
+/**
+ * Lists the Transcoder jobs that Transcoder still keeps (by default for 30 days after they
+ * end), and picks the latest one for each output folder. The ensure-variants script reads it
+ * once a run, to skip videos whose job is still queued or running, or has failed.
+ *
+ * @returns {Promise<Map<string, TranscoderJob>>} output URI -> the latest job writing there
+ */
+export async function listLatestVideoVariantJobs() {
+  const client = getTranscoderClient();
+  const parent = await getLocationPath(client);
+
+  /** @type {Map<string, TranscoderJob>} */
+  const latest = new Map();
+  for await (const job of client.listJobsAsync({ parent, pageSize: 100 })) {
+    if (!job.outputUri) continue;
+    const prev = latest.get(job.outputUri);
+    if (!prev || toMillis(job.createTime) > toMillis(prev.createTime))
+      latest.set(job.outputUri, job);
+  }
+  return latest;
+}
+
+/** @param {{ seconds?: number | string | { toString(): string } } | null | undefined} timestamp */
+function toMillis(timestamp) {
+  return Number(timestamp?.seconds?.toString() ?? 0) * 1000;
+}
+
+/**
+ * Creates a Transcoder job that writes the missing VIDEO variants next to the original.
+ * Does nothing when no variant is missing.
+ *
+ * @param {import('@cofacts/media-manager').MediaEntry} mediaEntry - a VIDEO media entry
+ * @param {{ batch?: boolean, metadata?: import('util/mediaMetadata').AttachmentMetadata | null }} [options] -
+ *   `batch` queues the job in batch mode, which accepts many more queued jobs than interactive
+ *   mode and is meant for backfills. `metadata` is the display size of the video; null when
+ *   it could not be probed
+ * @returns {Promise<TranscoderJob | null>} the created job, or null when nothing was missing
+ */
+export async function createVideoVariantJob(
+  mediaEntry,
+  { batch = false, metadata = null } = {}
+) {
+  if (VIDEO_VARIANTS.every((v) => mediaEntry.variants.includes(v))) return null;
+
+  const client = getTranscoderClient();
   const [job] = await client.createJob({
-    parent: client.locationPath(projectId, location),
+    parent: await getLocationPath(client),
     job: {
-      inputUri,
-      outputUri: inputUri.replace(/original$/, ''),
+      inputUri: toGsUri(mediaEntry.getFile()),
+      outputUri: getVideoVariantOutputUri(mediaEntry),
       config: getVideoVariantJobConfig(metadata),
+      ...(batch ? { mode: 'PROCESSING_MODE_BATCH' } : {}),
     },
   });
 
