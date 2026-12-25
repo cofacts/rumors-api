@@ -30,7 +30,7 @@ jest.mock('cli-progress', () => ({
 
 import client from 'util/client';
 import { loadFixtures, unloadFixtures } from 'util/fixtures';
-import main, { fillArticle } from '../fillAttachmentMetadata';
+import main, { fillArticle, parseArgs } from '../fillAttachmentMetadata';
 
 const METADATA = { width: 540, height: 960, duration: 55300 };
 const STORED = { width: 100, height: 200 };
@@ -219,5 +219,26 @@ describe('main', () => {
     ).rejects.toThrow(/stopped after 2 errors in a row.*permission denied/);
     // Stops before probing all 4 attachments
     expect(mockProbe.mock.calls.length).toBeLessThan(4);
+  });
+});
+
+describe('parseArgs', () => {
+  it.each([[['--dryrun']], [['--limit']], [['--limit', 'abc']]])(
+    'exits with an error on %j',
+    (args) => {
+      jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      jest.spyOn(process, 'exit').mockImplementation(((code: number) => {
+        throw new Error(`exit ${code}`);
+      }) as unknown as typeof process.exit);
+
+      expect(() => parseArgs(args)).toThrow('exit 1');
+    }
+  );
+
+  it('reads the options', () => {
+    expect(parseArgs(['--limit', '50', '--dry-run'])).toMatchObject({
+      limit: 50,
+      'dry-run': true,
+    });
   });
 });

@@ -67,6 +67,7 @@ import { SingleBar } from 'cli-progress';
 
 import client from 'util/client';
 import getAllDocs from 'util/getAllDocs';
+import positiveIntegerCheck from 'util/positiveIntegerCheck';
 import mediaManager from 'util/mediaManager';
 import {
   VIDEO_VARIANTS,
@@ -380,27 +381,38 @@ export default async function main(
   return counts;
 }
 
-/* istanbul ignore if */
-if (require.main === module) {
-  const argv = yargs
+/**
+ * Reads the command line. Exits with an error on an unknown or incomplete option: `--max-job 50`
+ * or `--dryrun` would otherwise be ignored, and the run would go on without it.
+ */
+export function parseArgs(args: string[]) {
+  return yargs(args)
     .options({
-      limit: { type: 'number', description: 'Max articles to process.' },
-      concurrency: { type: 'number', default: 5 },
+      limit: {
+        type: 'number',
+        requiresArg: true,
+        description: 'Max articles to process.',
+      },
+      concurrency: { type: 'number', requiresArg: true, default: 5 },
       from: {
         type: 'string',
+        requiresArg: true,
         description: 'Only articles with createdAt >= this ISO timestamp.',
       },
       'jobs-per-minute': {
         type: 'number',
+        requiresArg: true,
         default: 90,
         description: 'Max Transcoder jobs created a minute.',
       },
       'max-jobs': {
         type: 'number',
+        requiresArg: true,
         description: 'Max Transcoder jobs to create, each of which is billed.',
       },
       'max-consecutive-errors': {
         type: 'number',
+        requiresArg: true,
         default: 10,
         description:
           'Stop the run after this many articles in a row end in `error`.',
@@ -417,8 +429,23 @@ if (require.main === module) {
           'Report what would be done; create, save and delete nothing.',
       },
     })
+    .check(
+      positiveIntegerCheck([
+        'limit',
+        'concurrency',
+        'jobs-per-minute',
+        'max-jobs',
+        'max-consecutive-errors',
+      ])
+    )
+    .strict()
     .help('help')
     .parseSync();
+}
+
+/* istanbul ignore if */
+if (require.main === module) {
+  const argv = parseArgs(process.argv.slice(2));
 
   main({
     limit: argv.limit,

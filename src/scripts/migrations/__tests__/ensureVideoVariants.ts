@@ -53,6 +53,7 @@ jest.mock('cli-progress', () => ({
 
 import { loadFixtures, unloadFixtures } from 'util/fixtures';
 import main, {
+  parseArgs,
   ensureArticle,
   createPacer,
   DISCARD_FILE,
@@ -510,5 +511,36 @@ describe('main', () => {
 
     expect(counts.error).toBe(1);
     expect(Object.values(counts).reduce((sum, n) => sum + n, 0)).toBe(8);
+  });
+});
+
+describe('parseArgs', () => {
+  it.each([
+    [['--max-job', '50']],
+    [['--max-jobs']],
+    [['--max-jobs', '--dry-run']],
+    [['--max-jobs', 'abc']],
+    [['--max-jobs', '0']],
+    [['--limit', '-5']],
+    [['--from']],
+    [['--dryrun']],
+  ])('exits with an error on %j', (args) => {
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const exit = jest.spyOn(process, 'exit').mockImplementation(((
+      code: number
+    ) => {
+      throw new Error(`exit ${code}`);
+    }) as unknown as typeof process.exit);
+
+    expect(() => parseArgs(args)).toThrow('exit 1');
+    expect(exit).toHaveBeenCalledWith(1);
+  });
+
+  it('reads the options', () => {
+    expect(parseArgs(['--max-jobs', '50', '--dry-run'])).toMatchObject({
+      'max-jobs': 50,
+      'dry-run': true,
+      'jobs-per-minute': 90,
+    });
   });
 });

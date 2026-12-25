@@ -40,6 +40,7 @@ import { SingleBar } from 'cli-progress';
 
 import client from 'util/client';
 import getAllDocs from 'util/getAllDocs';
+import positiveIntegerCheck from 'util/positiveIntegerCheck';
 import mediaManager from 'util/mediaManager';
 import { probeAttachmentMetadata } from 'util/mediaMetadata';
 import type { AttachmentMetadata } from 'util/mediaMetadata';
@@ -254,18 +255,27 @@ export default async function main(
   return counts;
 }
 
-/* istanbul ignore if */
-if (require.main === module) {
-  const argv = yargs
+/**
+ * Reads the command line. Exits with an error on an unknown or incomplete option: `--dryrun`
+ * would otherwise be ignored, and the run would save its results.
+ */
+export function parseArgs(args: string[]) {
+  return yargs(args)
     .options({
-      limit: { type: 'number', description: 'Max articles to process.' },
-      concurrency: { type: 'number', default: 5 },
+      limit: {
+        type: 'number',
+        requiresArg: true,
+        description: 'Max articles to process.',
+      },
+      concurrency: { type: 'number', requiresArg: true, default: 5 },
       from: {
         type: 'string',
+        requiresArg: true,
         description: 'Only articles with createdAt >= this ISO timestamp.',
       },
       'max-consecutive-errors': {
         type: 'number',
+        requiresArg: true,
         default: 10,
         description:
           'Stop the run after this many articles in a row end in `error`.',
@@ -276,8 +286,17 @@ if (require.main === module) {
         description: 'Probe, but save nothing.',
       },
     })
+    .check(
+      positiveIntegerCheck(['limit', 'concurrency', 'max-consecutive-errors'])
+    )
+    .strict()
     .help('help')
     .parseSync();
+}
+
+/* istanbul ignore if */
+if (require.main === module) {
+  const argv = parseArgs(process.argv.slice(2));
 
   main({
     limit: argv.limit,

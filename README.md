@@ -315,6 +315,7 @@ $ node build/scripts/migrations/ensureVideoVariants.js
 - A video whose latest job succeeded but still misses a variant is skipped as `missing-after-success` and logged as an error. That points to a wrong output path or config, which a new job would hide.
 - A job made with an earlier job config lands there too, as its output files have other names (the first trial jobs wrote `sprite180h0000000000.jpeg`). Once you have confirmed that is the cause, delete the job named in the log with `gcloud transcoder jobs delete <job name> --location=asia-east1` (or your `TRANSCODER_LOCATION`), then run the script again to create a new one. `--dry-run` logs these jobs too. A job is only listed for 30 days after it ends, so older ones need nothing.
 - Run it once more after the jobs end: that pass deletes the `discard.mp4` each job leaves next to the variants.
+- An unknown option, or a number that is missing or not a positive integer, stops the script before it does anything. A version without `--max-jobs` ignores it and creates every job, so check that `--help` lists it first.
 - For more options, run it with `--help` or see the comments at the top of the file.
 
 ## One-off migration scripts
