@@ -524,6 +524,13 @@ describe('parseArgs', () => {
     [['--limit', '-5']],
     [['--from']],
     [['--dryrun']],
+    [['--dry-run=yes']],
+    [['--dry-run=True']],
+    [['--dry-run=']],
+    [['--dryRun=1']],
+    [['--retry-failed=yes']],
+    [['--from', '']],
+    [['--from=']],
   ])('exits with an error on %j', (args) => {
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
     const exit = jest.spyOn(process, 'exit').mockImplementation(((
@@ -542,5 +549,15 @@ describe('parseArgs', () => {
       'dry-run': true,
       'jobs-per-minute': 90,
     });
+  });
+
+  it.each([
+    [['--dry-run'], true],
+    [['--dry-run=true'], true],
+    [['--dry-run=false'], false],
+    [['--no-dry-run'], false],
+    [['--from=2026-01-01T00:00:00Z'], false],
+  ])('reads %j as dry-run %s', (args, dryRun) => {
+    expect(parseArgs(args)['dry-run']).toBe(dryRun);
   });
 });

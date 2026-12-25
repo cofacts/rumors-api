@@ -223,17 +223,20 @@ describe('main', () => {
 });
 
 describe('parseArgs', () => {
-  it.each([[['--dryrun']], [['--limit']], [['--limit', 'abc']]])(
-    'exits with an error on %j',
-    (args) => {
-      jest.spyOn(console, 'error').mockImplementation(() => undefined);
-      jest.spyOn(process, 'exit').mockImplementation(((code: number) => {
-        throw new Error(`exit ${code}`);
-      }) as unknown as typeof process.exit);
+  it.each([
+    [['--dryrun']],
+    [['--dry-run=yes']],
+    [['--limit']],
+    [['--limit', 'abc']],
+    [['--from', '']],
+  ])('exits with an error on %j', (args) => {
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    jest.spyOn(process, 'exit').mockImplementation(((code: number) => {
+      throw new Error(`exit ${code}`);
+    }) as unknown as typeof process.exit);
 
-      expect(() => parseArgs(args)).toThrow('exit 1');
-    }
-  );
+    expect(() => parseArgs(args)).toThrow('exit 1');
+  });
 
   it('reads the options', () => {
     expect(parseArgs(['--limit', '50', '--dry-run'])).toMatchObject({

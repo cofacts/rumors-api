@@ -67,6 +67,8 @@ import { SingleBar } from 'cli-progress';
 
 import client from 'util/client';
 import getAllDocs from 'util/getAllDocs';
+import booleanValueCheck from 'util/booleanValueCheck';
+import nonEmptyCheck from 'util/nonEmptyCheck';
 import positiveIntegerCheck from 'util/positiveIntegerCheck';
 import mediaManager from 'util/mediaManager';
 import {
@@ -438,6 +440,8 @@ export function parseArgs(args: string[]) {
         'max-consecutive-errors',
       ])
     )
+    .check(booleanValueCheck(args, ['dry-run', 'retry-failed']))
+    .check(nonEmptyCheck(['from']))
     .strict()
     .help('help')
     .parseSync();

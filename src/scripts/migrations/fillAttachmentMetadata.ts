@@ -40,6 +40,8 @@ import { SingleBar } from 'cli-progress';
 
 import client from 'util/client';
 import getAllDocs from 'util/getAllDocs';
+import booleanValueCheck from 'util/booleanValueCheck';
+import nonEmptyCheck from 'util/nonEmptyCheck';
 import positiveIntegerCheck from 'util/positiveIntegerCheck';
 import mediaManager from 'util/mediaManager';
 import { probeAttachmentMetadata } from 'util/mediaMetadata';
@@ -289,6 +291,8 @@ export function parseArgs(args: string[]) {
     .check(
       positiveIntegerCheck(['limit', 'concurrency', 'max-consecutive-errors'])
     )
+    .check(booleanValueCheck(args, ['dry-run']))
+    .check(nonEmptyCheck(['from']))
     .strict()
     .help('help')
     .parseSync();
