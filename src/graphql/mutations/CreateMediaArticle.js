@@ -246,8 +246,8 @@ export default {
     // with range reads. A probe that fails for good is stored as `error`; a temporary failure
     // (e.g. reading GCS) is reported and leaves the field absent for the backfill to retry.
     // Neither fails the mutation. Existing articles are left to the backfill. The probe takes
-    // a few range reads (about 1s at most), and runs alongside the transcript and the
-    // embedding, which take longer.
+    // a few range reads (usually about 1s at most, longer for a file that runs into the parse
+    // time limit), and runs alongside the transcript and the embedding, which take longer.
     //
     // A new VIDEO article also starts the Transcoder job for its thumbnail and preview, sized
     // by the same probe. Variants are made for articles only, so a video that is only searched

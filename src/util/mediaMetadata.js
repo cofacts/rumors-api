@@ -1,4 +1,5 @@
-import mediaInfoFactory from 'mediainfo.js';
+import path from 'path';
+import { Worker } from 'worker_threads';
 import rollbar from 'rollbarInstance';
 
 /**
@@ -28,7 +29,7 @@ export const PROBE_ERROR = {
   MISSING_DIMENSIONS: 'MISSING_DIMENSIONS',
   /** A video or audio without duration */
   MISSING_DURATION: 'MISSING_DURATION',
-  /** mediainfo.js threw while parsing the file */
+  /** mediainfo.js threw while parsing the file, or did not finish within the time limit */
   PARSE_FAILED: 'PARSE_FAILED',
 };
 
@@ -94,6 +95,117 @@ export function toAttachmentMetadata(result, mediaType) {
 }
 
 /**
+ * Time mediainfo.js may spend parsing one file. Files normally take well under 100ms. Waiting
+ * for GCS does not count, so a slow read is not stored as a failure of the file.
+ */
+export const PARSE_TIME_LIMIT_MS = 5000;
+
+/**
+ * Workers that may run at once in this process; other probes wait for their turn. Bounds the
+ * CPU used by files that run into the time limit.
+ */
+export const MAX_PARSE_WORKERS = 2;
+
+let activeWorkers = 0;
+/** @type {Array<() => void>} */
+const waitingForWorker = [];
+
+/**
+ * Runs `fn` once fewer than {@link MAX_PARSE_WORKERS} others are running.
+ *
+ * @template T
+ * @param {() => Promise<T>} fn
+ * @returns {Promise<T>}
+ */
+async function withWorkerSlot(fn) {
+  if (activeWorkers >= MAX_PARSE_WORKERS) {
+    // The finished probe hands over its slot, so `activeWorkers` stays the same
+    await new Promise((resolve) => waitingForWorker.push(() => resolve(null)));
+  } else {
+    activeWorkers++;
+  }
+  try {
+    return await fn();
+  } finally {
+    const next = waitingForWorker.shift();
+    if (next) next();
+    else activeWorkers--;
+  }
+}
+
+/** The file itself cannot be parsed, so parsing it again gives the same result */
+class ParseError extends Error {}
+
+/**
+ * Parses a file with mediainfo.js in a worker thread, and terminates the worker when parsing
+ * exceeds {@link PARSE_TIME_LIMIT_MS}. A timer in the same thread would not work: a parser that
+ * loops forever never returns to the event loop.
+ *
+ * @param {number} fileSize
+ * @param {(chunkSize: number, offset: number) => Promise<Uint8Array>} readChunk
+ * @returns {Promise<object>} mediainfo.js result in `object` format
+ * @throws {ParseError} when the file cannot be parsed
+ * @throws other errors when reading the file or running the worker fails
+ */
+async function parseInWorker(fileSize, readChunk) {
+  const worker = new Worker(path.join(__dirname, 'mediaInfoWorker.js'), {
+    workerData: { fileSize },
+  });
+  let timer;
+  try {
+    return await new Promise((resolve, reject) => {
+      let remainingMs = PARSE_TIME_LIMIT_MS;
+      let resumedAt = 0;
+      const resumeTimer = () => {
+        resumedAt = performance.now();
+        timer = setTimeout(
+          () =>
+            reject(
+              new ParseError(`Parsing exceeded ${PARSE_TIME_LIMIT_MS} ms`)
+            ),
+          Math.max(remainingMs, 0)
+        );
+      };
+      const pauseTimer = () => {
+        clearTimeout(timer);
+        remainingMs -= performance.now() - resumedAt;
+      };
+
+      worker.on('message', async (message) => {
+        switch (message.type) {
+          case 'ready':
+            resumeTimer();
+            break;
+          case 'read':
+            pauseTimer();
+            try {
+              const chunk = await readChunk(message.chunkSize, message.offset);
+              worker.postMessage(chunk);
+              resumeTimer();
+            } catch (e) {
+              reject(e);
+            }
+            break;
+          case 'result':
+            resolve(message.result);
+            break;
+          case 'parse-error':
+            reject(new ParseError(message.message));
+            break;
+        }
+      });
+      worker.on('error', reject);
+      worker.on('exit', (code) =>
+        reject(new Error(`mediainfo.js worker exited with code ${code}`))
+      );
+    });
+  } finally {
+    clearTimeout(timer);
+    await worker.terminate();
+  }
+}
+
+/**
  * Reads the attachment metadata of a media file on GCS. Only the parts of the file that
  * mediainfo.js asks for are downloaded (usually the header and the index), with range reads.
  *
@@ -106,34 +218,22 @@ export async function probeAttachmentMetadata(mediaEntry) {
   const [{ size }] = await file.getMetadata();
   const fileSize = Number(size);
 
-  const mediaInfo = await mediaInfoFactory({ format: 'object' });
-  let readError = null;
+  const readChunk = async (chunkSize, offset) => {
+    if (chunkSize === 0 || offset >= fileSize) return new Uint8Array(0);
+    const end = Math.min(offset + chunkSize, fileSize) - 1;
+    const [buffer] = await file.download({ start: offset, end });
+    return buffer;
+  };
+
   try {
-    const result = await mediaInfo.analyzeData(
-      fileSize,
-      async (chunkSize, offset) => {
-        if (chunkSize === 0 || offset >= fileSize) return new Uint8Array(0);
-        const end = Math.min(offset + chunkSize, fileSize) - 1;
-        try {
-          const [buffer] = await file.download({ start: offset, end });
-          return buffer;
-        } catch (e) {
-          readError = e;
-          throw e;
-        }
-      }
+    const result = await withWorkerSlot(() =>
+      parseInWorker(fileSize, readChunk)
     );
-    if (readError) throw readError;
     return toAttachmentMetadata(result, mediaEntry.type);
   } catch (e) {
-    if (readError) throw readError;
-    const message = String(e instanceof Error ? e.message : e).slice(
-      0,
-      MAX_ERROR_MESSAGE_LENGTH
-    );
+    if (!(e instanceof ParseError)) throw e;
+    const message = e.message.slice(0, MAX_ERROR_MESSAGE_LENGTH);
     return { error: { code: PROBE_ERROR.PARSE_FAILED, message } };
-  } finally {
-    mediaInfo.close();
   }
 }
 

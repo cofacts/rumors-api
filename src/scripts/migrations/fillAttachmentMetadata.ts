@@ -21,8 +21,8 @@
   with that attachment that lacks it.
 
   A probe that fails for good (an unrecognized format, a missing track, width
-  or duration) is saved as `attachmentMetadata.error`; the codes are counted
-  at the end.
+  or duration, or parsing that exceeds its time limit) is saved as
+  `attachmentMetadata.error`; the codes are counted at the end.
 
   Notes:
   - Articles with attachmentMetadata are not walked, including those whose
