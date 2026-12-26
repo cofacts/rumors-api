@@ -9,6 +9,7 @@ import {
   PARSE_TIME_LIMIT_MS,
   PROBE_ERROR,
   PROBE_RETRY_DELAY_MS,
+  PROBE_TIME_LIMIT_MS,
 } from '../mediaMetadata';
 
 function videoResult({ general = {}, video } = {}) {
@@ -203,6 +204,45 @@ describe('probeAttachmentMetadata', () => {
     },
     PARSE_TIME_LIMIT_MS * 4
   );
+
+  it('frees the worker of a probe whose read never finishes', async () => {
+    jest.useFakeTimers();
+    try {
+      const finishReads = [];
+      const stalled = Array.from({ length: MAX_PARSE_WORKERS }, () => {
+        const entry = fakeMediaEntry('image.jpg', 'image');
+        let probe;
+        const reading = new Promise((started) => {
+          entry.download.mockImplementationOnce(
+            () =>
+              new Promise((resolve) => {
+                finishReads.push(() => resolve([Buffer.alloc(0)]));
+                started();
+              })
+          );
+          probe = expect(probeAttachmentMetadata(entry)).rejects.toThrow(
+            `Probing exceeded ${PROBE_TIME_LIMIT_MS} ms`
+          );
+        });
+        return { reading, probe };
+      });
+      await Promise.all(stalled.map(({ reading }) => reading));
+      const waiting = probeAttachmentMetadata(
+        fakeMediaEntry('image.jpg', 'image')
+      );
+
+      await jest.advanceTimersByTimeAsync(PROBE_TIME_LIMIT_MS);
+      await Promise.all(stalled.map(({ probe }) => probe));
+      expect(await waiting).toEqual({ width: 40, height: 30 });
+
+      // A read that finishes late starts no timer
+      finishReads.forEach((finish) => finish());
+      await jest.advanceTimersByTimeAsync(0);
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 
   it(
     'does not count a slow read toward the time limit',

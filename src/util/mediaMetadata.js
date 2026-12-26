@@ -17,8 +17,8 @@ import rollbar from 'rollbarInstance';
 /**
  * Probe failures that are a property of the file: probing it again gives the same result, so
  * they are stored in `attachmentMetadata.error` and backfills skip the article. Any other
- * failure (reading GCS, loading mediainfo.js) is temporary: it is thrown, nothing is stored,
- * and the next backfill tries again.
+ * failure (reading GCS, loading mediainfo.js, exceeding {@link PROBE_TIME_LIMIT_MS}) is
+ * temporary: it is thrown, nothing is stored, and the next backfill tries again.
  */
 export const PROBE_ERROR = {
   /** mediainfo.js does not recognize the file format */
@@ -101,6 +101,12 @@ export function toAttachmentMetadata(result, mediaType) {
 export const PARSE_TIME_LIMIT_MS = 5000;
 
 /**
+ * Time one probe may hold its worker, reads included. Without it, a read that never finishes
+ * would keep the worker from other probes forever.
+ */
+export const PROBE_TIME_LIMIT_MS = 30000;
+
+/**
  * Workers that may run at once in this process; other probes wait for their turn. Bounds the
  * CPU used by files that run into the time limit.
  */
@@ -138,8 +144,9 @@ class ParseError extends Error {}
 
 /**
  * Parses a file with mediainfo.js in a worker thread, and terminates the worker when parsing
- * exceeds {@link PARSE_TIME_LIMIT_MS}. A timer in the same thread would not work: a parser that
- * loops forever never returns to the event loop.
+ * exceeds {@link PARSE_TIME_LIMIT_MS}, or parsing and reading together exceed
+ * {@link PROBE_TIME_LIMIT_MS}. A timer in the same thread would not work: a parser that loops
+ * forever never returns to the event loop.
  *
  * @param {number} fileSize
  * @param {(chunkSize: number, offset: number) => Promise<Uint8Array>} readChunk
@@ -152,6 +159,8 @@ async function parseInWorker(fileSize, readChunk) {
     workerData: { fileSize },
   });
   let timer;
+  let deadline;
+  let done = false;
   try {
     return await new Promise((resolve, reject) => {
       let remainingMs = PARSE_TIME_LIMIT_MS;
@@ -171,6 +180,11 @@ async function parseInWorker(fileSize, readChunk) {
         remainingMs -= performance.now() - resumedAt;
       };
 
+      deadline = setTimeout(
+        () => reject(new Error(`Probing exceeded ${PROBE_TIME_LIMIT_MS} ms`)),
+        PROBE_TIME_LIMIT_MS
+      );
+
       worker.on('message', async (message) => {
         switch (message.type) {
           case 'ready':
@@ -180,6 +194,8 @@ async function parseInWorker(fileSize, readChunk) {
             pauseTimer();
             try {
               const chunk = await readChunk(message.chunkSize, message.offset);
+              // The read finished after the probe gave up
+              if (done) return;
               worker.postMessage(chunk);
               resumeTimer();
             } catch (e) {
@@ -200,7 +216,9 @@ async function parseInWorker(fileSize, readChunk) {
       );
     });
   } finally {
+    done = true;
     clearTimeout(timer);
+    clearTimeout(deadline);
     await worker.terminate();
   }
 }
