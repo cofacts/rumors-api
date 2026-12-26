@@ -61,7 +61,7 @@ Object {
       "edges": Array [
         Object {
           "node": Object {
-            "id": "c1",
+            "id": "c3",
           },
         },
       ],
@@ -78,7 +78,7 @@ Object {
       "edges": Array [
         Object {
           "node": Object {
-            "id": "c3",
+            "id": "c2",
           },
         },
       ],

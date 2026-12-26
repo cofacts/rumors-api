@@ -5,6 +5,9 @@ import fixtures from '../__fixtures__/ListCategories';
 describe('ListCategories', () => {
   beforeAll(() => loadFixtures(fixtures));
 
+  // Sort by the (unique) createdAt when paginating. Without orderBy, cursors only hold
+  // `_shard_doc`, which may change between two requests when Elasticsearch merges
+  // segments in the background.
   const getCursor = async (id) => {
     const {
       data: {
@@ -12,7 +15,7 @@ describe('ListCategories', () => {
       },
     } = await gql`
       {
-        ListCategories {
+        ListCategories(orderBy: [{ createdAt: DESC }]) {
           edges {
             node {
               id
@@ -63,7 +66,7 @@ describe('ListCategories', () => {
     expect(
       await gql`
         query ($cursor: String) {
-          ListCategories(after: $cursor) {
+          ListCategories(after: $cursor, orderBy: [{ createdAt: DESC }]) {
             edges {
               node {
                 id
@@ -72,7 +75,7 @@ describe('ListCategories', () => {
             totalCount
           }
         }
-      `({ cursor: await getCursor('c2') })
+      `({ cursor: await getCursor('c1') })
     ).toMatchSnapshot();
   });
 
@@ -80,7 +83,7 @@ describe('ListCategories', () => {
     expect(
       await gql`
         query ($cursor: String) {
-          ListCategories(before: $cursor) {
+          ListCategories(before: $cursor, orderBy: [{ createdAt: DESC }]) {
             edges {
               node {
                 id
@@ -89,7 +92,7 @@ describe('ListCategories', () => {
             totalCount
           }
         }
-      `({ cursor: await getCursor('c2') })
+      `({ cursor: await getCursor('c1') })
     ).toMatchSnapshot();
   });
 

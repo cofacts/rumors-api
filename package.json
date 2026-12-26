@@ -117,7 +117,8 @@
   "jest": {
     "testEnvironment": "node",
     "roots": [
-      "src"
+      "src",
+      "test"
     ],
     "setupFilesAfterEnv": [
       "./test/setup.js"

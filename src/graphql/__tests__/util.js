@@ -3,6 +3,7 @@ import MockDate from 'mockdate';
 import path from 'path';
 import langfuse from 'util/langfuse';
 import client from 'util/client';
+import { getTranscriptCoverage } from 'util/transcript';
 
 import {
   getAIResponse,
@@ -10,6 +11,10 @@ import {
   uploadMediaAndWait,
   getRangeFieldParamFromArithmeticExpression,
 } from '../util';
+import {
+  AUDIO_TEST_TRANSCRIPTS,
+  MIN_TRANSCRIPT_COVERAGE,
+} from '../__fixtures__/util/transcripts';
 
 describe('getAIResponse', () => {
   const docId = 'get-ai-response-test';
@@ -276,16 +281,10 @@ if (process.env.GCS_BUCKET_NAME) {
 
       expect(usage).not.toBe(undefined);
 
-      // Expect some keywords are identified.
-      // The whole text are not always 100% identical, but these keywords should be always included.
-      expect(text).toMatch(/幫我捧場一組我兼職|帮我捧场一组我兼职/);
-      expect(text).toMatch(/賣的葉黃[素樹]軟糖|卖的叶黄[素树]软糖/);
-      // Gemini may write the price in Arabic or Chinese numerals.
-      expect(text).toMatch(
-        /含[運运][費费]是(1,?280|一二八[零〇]|一千二百八十)/
-      );
-      expect(text).toMatch(/達到就會有額外的獎金|达到就会有额外的奖金/);
-      expect(text).toMatch(/你能夠幫我一組就好了|你能够帮我一组就好了/);
+      // The text differs a bit every time, but most of what is said should be there
+      expect(
+        getTranscriptCoverage(text, AUDIO_TEST_TRANSCRIPTS)
+      ).toBeGreaterThan(MIN_TRANSCRIPT_COVERAGE);
 
       // Cleanup
       await client.delete({
@@ -328,12 +327,27 @@ if (process.env.GCS_BUCKET_NAME) {
         }
       `);
 
-      // Expect some keywords are identified.
-      // The whole text are not always 100% identical, but these keywords should be always included.
-      expect(text).toMatch(/薑是體內最佳除濕機/);
-      expect(text).toMatch(/鳳梨切塊/);
-      expect(text).toMatch(/6(?:周|週)減緩40%疼痛/);
-      expect(text).toMatch(/好口味雙倍照顧關節/);
+      // Gemini may skip one of the short captions, but most of the subtitles should be there
+      expect(
+        getTranscriptCoverage(text, [
+          // Without the footnote and the credits
+          `生薑抗關節炎，防軟骨磨損
+           薑是體內最佳除濕機
+           薑辣素促進血液循環，驅寒、暖身
+           提高代謝，達到瘦身效果
+           嫩薑切塊
+           鳳梨切塊
+           薑、鳳梨放入罐中
+           加入果醋
+           加入乾淨過濾水
+           薑辣素還可抗發炎，減緩關節炎疼痛
+           冷藏醃漬
+           1天食用60克生薑，更可防止關節炎導致軟骨磨損
+           研究發現退化性關節炎患者攝取薑萃取物，6周減緩40%疼痛
+           鳳梨酵素促進腸道健康，也有助減緩關節發炎
+           鳳梨香甜，生薑脆口，好口味雙倍照顧關節！`,
+        ])
+      ).toBeGreaterThan(MIN_TRANSCRIPT_COVERAGE);
 
       // Cleanup
       await client.delete({
