@@ -531,6 +531,7 @@ describe('parseArgs', () => {
     [['--retry-failed=yes']],
     [['--from', '']],
     [['--from=']],
+    [['--', '--dry-run', '--max-jobs', '50']],
   ])('exits with an error on %j', (args) => {
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
     const exit = jest.spyOn(process, 'exit').mockImplementation(((

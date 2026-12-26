@@ -229,6 +229,7 @@ describe('parseArgs', () => {
     [['--limit']],
     [['--limit', 'abc']],
     [['--from', '']],
+    [['--', '--dry-run']],
   ])('exits with an error on %j', (args) => {
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
     jest.spyOn(process, 'exit').mockImplementation(((code: number) => {

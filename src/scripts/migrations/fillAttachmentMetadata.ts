@@ -293,6 +293,7 @@ export function parseArgs(args: string[]) {
     )
     .check(booleanValueCheck(args, ['dry-run']))
     .check(nonEmptyCheck(['from']))
+    .demandCommand(0, 0)
     .strict()
     .help('help')
     .parseSync();

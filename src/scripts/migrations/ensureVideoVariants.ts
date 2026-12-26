@@ -442,6 +442,7 @@ export function parseArgs(args: string[]) {
     )
     .check(booleanValueCheck(args, ['dry-run', 'retry-failed']))
     .check(nonEmptyCheck(['from']))
+    .demandCommand(0, 0)
     .strict()
     .help('help')
     .parseSync();
