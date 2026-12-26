@@ -5,6 +5,20 @@
   Transcoder still keeps, decide what is left to do, so the script keeps no
   record of its own: it is safe to stop and rerun at any time.
 
+  New VIDEO articles get their variants from a Transcoder job started when the
+  article is created (VIDEO_VARIANT_JOBS_ENABLED). This script fills in the
+  rest: videos stored before that, and articles whose job could not be created
+  (reported to Rollbar). Uploads that never became articles (e.g. a video only
+  searched for) are not walked, so they get no variants.
+
+  It needs, besides the DB in .env:
+  - GCS_BUCKET_NAME, GCS_MEDIA_FOLDER and GCS_CREDENTIALS of the target
+    environment. The credentials must be able to read and delete objects in
+    the bucket.
+  - Credentials that can create and list Transcoder jobs
+    (roles/transcoder.editor), through GOOGLE_APPLICATION_CREDENTIALS, plus
+    TRANSCODER_LOCATION if not asia-east1.
+
   Usage:
     node build/scripts/migrations/ensureVideoVariants.js \
       [--limit N] [--concurrency 5] [--from 2026-01-01T00:00:00Z] \
@@ -28,9 +42,9 @@
      as `missing-after-success` and logged: that points to a wrong output
      path or config, which a new job would hide.
   4. A video whose latest job FAILED (a broken file, an unsupported codec, a
-     video shorter than Transcoder accepts) is skipped as `failed`, with the
-     job's error in the log, unless --retry-failed. A failure older than the
-     job's 30 days is forgotten, and the video gets a new job.
+     video under 5 seconds) is skipped as `failed`, with the job's error in
+     the log, unless --retry-failed. A failure older than the job's 30 days is
+     forgotten, and the video gets a new job.
   5. A video without attachmentMetadata is skipped as `no-metadata`: run
      fillAttachmentMetadata.ts, then this script again. A video whose
      metadata has an error but no width or height gets the landscape height.
@@ -53,10 +67,40 @@
     stops: errors in a row point to the setup (credentials, location,
     permissions, a full queue) rather than to the videos.
   - --from filters by `createdAt`.
+  - Transcoder allows 100 list requests a minute. After a big backfill,
+    reading the job list goes over that, so the script waits and retries, and
+    can take a few minutes to start.
+  - The counts are printed at the end, and each job created is logged with its
+    article ID.
+  - A job made with an earlier job config ends up as `missing-after-success`
+    too, as its output files have other names (the first trial jobs wrote
+    `sprite180h0000000000.jpeg`). Once you have confirmed that is the cause,
+    delete the job named in the log, then run the script again to create a new
+    one:
+      gcloud transcoder jobs delete <job name> --location=asia-east1
+    --dry-run logs these jobs too. A job is only listed for 30 days after it
+    ends, so older ones need nothing.
+  - Each job that --retry-failed creates is billed like any other job.
+  - An unknown option, a number that is missing or not a positive integer, an
+    empty --from, or a value such as --dry-run=yes (only `true` and `false` are
+    read) stops the script before it does anything. A version without
+    --max-jobs ignores it and creates every job, so check that --help lists it
+    first.
   - Transcoder accepts about 100 job creations a minute per project, so job
     creation is paced by --jobs-per-minute, and retried with exponential
     backoff on RESOURCE_EXHAUSTED.
   - --dry-run reads everything and writes nothing: no job, no delete.
+
+  When a video has no thumbnail:
+  1. Check that VIDEO_VARIANTS_ENABLED is set and the article is a VIDEO.
+  2. Check whether both JPEG files are in the video's folder on GCS.
+  3. Check the job. Transcoder keeps a job for 30 days after it ends:
+       gcloud transcoder jobs list --location=asia-east1 --limit=20
+       gcloud transcoder jobs describe <job name> --location=asia-east1
+  4. A job that could not be created is reported to Rollbar as
+     "Video variant job creation failed", and the API logs it under
+     [startVideoVariantJob].
+  Then rerun this script, with --from to narrow the range.
 */
 
 import 'dotenv/config';

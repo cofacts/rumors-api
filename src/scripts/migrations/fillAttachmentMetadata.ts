@@ -4,6 +4,13 @@
   first step of the backfill; ensureVideoVariants.ts, the second step, reads
   the saved metadata to size each video's preview.
 
+  New media articles get their attachmentMetadata when they are created. This
+  script fills in the articles stored before that, and those whose probe hit a
+  temporary failure.
+
+  It needs, besides the DB in .env, GCS_BUCKET_NAME, GCS_MEDIA_FOLDER and
+  GCS_CREDENTIALS of the target environment, with read access to the bucket.
+
   Usage:
     node build/scripts/migrations/fillAttachmentMetadata.js \
       [--limit N] [--concurrency 5] [--from 2026-01-01T00:00:00Z] \
@@ -12,6 +19,10 @@
   For each article without attachmentMetadata, the attachment is probed with
   mediainfo.js (range reads on GCS), and the result is saved to every article
   with that attachment that lacks it.
+
+  A probe that fails for good (an unrecognized format, a missing track, width
+  or duration) is saved as `attachmentMetadata.error`; the codes are counted
+  at the end.
 
   Notes:
   - Articles with attachmentMetadata are not walked, including those whose
