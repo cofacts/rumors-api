@@ -13,6 +13,7 @@ export default () =>
         searches.push({ index: 'articles' });
         searches.push({
           size: 0,
+          track_total_hits: true, // Or Elasticsearch stops counting at 10,000
           query: {
             nested: {
               path: 'articleReplies',
