@@ -5,8 +5,11 @@ import {
   toAttachmentMetadata,
   probeAttachmentMetadata,
   probeAttachmentMetadataOrReport,
+  MAX_PARSE_WORKERS,
+  PARSE_TIME_LIMIT_MS,
   PROBE_ERROR,
   PROBE_RETRY_DELAY_MS,
+  PROBE_TIME_LIMIT_MS,
 } from '../mediaMetadata';
 
 function videoResult({ general = {}, video } = {}) {
@@ -166,6 +169,99 @@ describe('probeAttachmentMetadata', () => {
     entry.download.mockRejectedValueOnce(new Error('503 Service Unavailable'));
     await expect(probeAttachmentMetadata(entry)).rejects.toThrow('503');
   });
+
+  // The EXIF Model of this image, "X series", makes mediainfo.js loop forever
+  it(
+    'gives up on files that never finish parsing, without blocking other work',
+    async () => {
+      let ticks = 0;
+      const interval = setInterval(() => ticks++, 100);
+      try {
+        const hanging = Array.from({ length: MAX_PARSE_WORKERS }, () =>
+          probeAttachmentMetadata(
+            fakeMediaEntry('exif-model-series-hang.jpg', 'image')
+          )
+        );
+        // Waits for a worker, then gets its result
+        const waiting = probeAttachmentMetadata(
+          fakeMediaEntry('image.jpg', 'image')
+        );
+
+        for (const metadata of await Promise.all(hanging)) {
+          expect(metadata).toEqual({
+            error: {
+              code: PROBE_ERROR.PARSE_FAILED,
+              message: `Parsing exceeded ${PARSE_TIME_LIMIT_MS} ms`,
+            },
+          });
+        }
+        expect(await waiting).toEqual({ width: 40, height: 30 });
+        // About one tick per 100ms; none would run if parsing blocked this thread
+        expect(ticks).toBeGreaterThan(PARSE_TIME_LIMIT_MS / 100 / 2);
+      } finally {
+        clearInterval(interval);
+      }
+    },
+    PARSE_TIME_LIMIT_MS * 4
+  );
+
+  it('frees the worker of a probe whose read never finishes', async () => {
+    jest.useFakeTimers();
+    try {
+      const finishReads = [];
+      const stalled = Array.from({ length: MAX_PARSE_WORKERS }, () => {
+        const entry = fakeMediaEntry('image.jpg', 'image');
+        let probe;
+        const reading = new Promise((started) => {
+          entry.download.mockImplementationOnce(
+            () =>
+              new Promise((resolve) => {
+                finishReads.push(() => resolve([Buffer.alloc(0)]));
+                started();
+              })
+          );
+          probe = expect(probeAttachmentMetadata(entry)).rejects.toThrow(
+            `Probing exceeded ${PROBE_TIME_LIMIT_MS} ms`
+          );
+        });
+        return { reading, probe };
+      });
+      await Promise.all(stalled.map(({ reading }) => reading));
+      const waiting = probeAttachmentMetadata(
+        fakeMediaEntry('image.jpg', 'image')
+      );
+
+      await jest.advanceTimersByTimeAsync(PROBE_TIME_LIMIT_MS);
+      await Promise.all(stalled.map(({ probe }) => probe));
+      expect(await waiting).toEqual({ width: 40, height: 30 });
+
+      // A read that finishes late starts no timer
+      finishReads.forEach((finish) => finish());
+      await jest.advanceTimersByTimeAsync(0);
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it(
+    'does not count a slow read toward the time limit',
+    async () => {
+      const entry = fakeMediaEntry('image.jpg', 'image');
+      const download = entry.download.getMockImplementation();
+      entry.download.mockImplementationOnce(async (range) => {
+        await new Promise((resolve) =>
+          setTimeout(resolve, PARSE_TIME_LIMIT_MS + 500)
+        );
+        return download(range);
+      });
+      expect(await probeAttachmentMetadata(entry)).toEqual({
+        width: 40,
+        height: 30,
+      });
+    },
+    PARSE_TIME_LIMIT_MS * 4
+  );
 });
 
 describe('probeAttachmentMetadataOrReport', () => {

@@ -21,16 +21,19 @@
   with that attachment that lacks it.
 
   A probe that fails for good (an unrecognized format, a missing track, width
-  or duration) is saved as `attachmentMetadata.error`; the codes are counted
-  at the end.
+  or duration, or parsing that exceeds its time limit) is saved as
+  `attachmentMetadata.error`; the codes are counted at the end.
 
   Notes:
   - Articles with attachmentMetadata are not walked, including those whose
     probe failed for good (`attachmentMetadata.error`): probing them again
     gives the same result.
-  - A temporary failure (reading GCS, loading mediainfo.js) saves nothing,
-    and is counted as `error`; run the script again to retry those. The exit
-    code is 1 when there are any.
+  - A temporary failure (reading GCS, loading mediainfo.js, or a probe that
+    exceeds its total time limit) saves nothing, and is counted as `error`;
+    run the script again to retry those. The exit code is 1 when there are
+    any.
+  - At most 2 attachments are parsed at a time, so a --concurrency above 2
+    does not help much.
   - After --max-consecutive-errors articles in a row end in `error`, the run
     stops: errors in a row point to the setup (credentials, bucket) rather
     than to the files.
