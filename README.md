@@ -281,7 +281,7 @@ $ node build/scripts/migrations/fillAttachmentMetadata.js
 ```
 
 - Only articles without `attachmentMetadata` are walked. A probe that fails for good (an unrecognized format, a missing track, width or duration) is saved as `attachmentMetadata.error` and not probed again; the codes are counted at the end.
-- A temporary failure (reading GCS) saves nothing and counts as `error`; run the script again to retry those. After 10 in a row (`--max-consecutive-errors`), the script stops.
+- A temporary failure (reading GCS) saves nothing and counts as `error`; run the script again to retry those. The exit code is 1 when there are any. After 10 in a row (`--max-consecutive-errors`), the script stops.
 - An article whose attachment has no file on GCS counts as `no-media`, saves nothing, and is walked again on every run (a GCS lookup, no probe). Each is logged with its hash, to look into by hand.
 
 ### Generate the thumbnail and preview of VIDEO articles
@@ -297,13 +297,16 @@ It needs, besides the DB in `.env`:
 $ node build/scripts/migrations/ensureVideoVariants.js --dry-run --limit 50
 
 # Try a small batch, then check a few variants on GCS
-$ node build/scripts/migrations/ensureVideoVariants.js --limit 50
+$ node build/scripts/migrations/ensureVideoVariants.js --max-jobs 50
 
 # Run it on everything
 $ node build/scripts/migrations/ensureVideoVariants.js
 ```
 
-- The counts are printed at the end, and each job created is logged with its article ID.
+- **Never run two at once.** Each run reads the job list only when it starts, so both would create, and pay for, a job for the same video. Wait for one run to end before starting the next.
+- `--max-jobs` caps the jobs a run may create, and so what it may cost. Run it again to go on with the next videos. A creation that failed counts too, as Transcoder may have accepted it. `--limit` caps the articles walked instead, so repeating it walks the same articles again.
+- The counts are printed at the end, and each job created is logged with its article ID. The exit code is 1 when any article ended in `error`.
+- Transcoder allows 100 list requests a minute. After a big backfill, reading the job list goes over that, so the script waits and retries, and can take a few minutes to start.
 - After 10 articles in a row end in `error` (`--max-consecutive-errors`), the script stops, since that points to the setup (credentials, `TRANSCODER_LOCATION`, permissions, a full Transcoder queue) rather than to the videos. Fix the cause and run it again.
 - Articles that share an attachment are handled once; the others are counted as `shared`.
 - Jobs are created in batch mode, at most `--jobs-per-minute` (default 90) a minute, under Transcoder's quota of about 100.
@@ -312,6 +315,7 @@ $ node build/scripts/migrations/ensureVideoVariants.js
 - A video whose latest job succeeded but still misses a variant is skipped as `missing-after-success` and logged as an error. That points to a wrong output path or config, which a new job would hide.
 - A job made with an earlier job config lands there too, as its output files have other names (the first trial jobs wrote `sprite180h0000000000.jpeg`). Once you have confirmed that is the cause, delete the job named in the log with `gcloud transcoder jobs delete <job name> --location=asia-east1` (or your `TRANSCODER_LOCATION`), then run the script again to create a new one. `--dry-run` logs these jobs too. A job is only listed for 30 days after it ends, so older ones need nothing.
 - Run it once more after the jobs end: that pass deletes the `discard.mp4` each job leaves next to the variants.
+- An unknown option, a number that is missing or not a positive integer, an empty `--from`, or a value such as `--dry-run=yes` (only `true` and `false` are read) stops the script before it does anything. A version without `--max-jobs` ignores it and creates every job, so check that `--help` lists it first.
 - For more options, run it with `--help` or see the comments at the top of the file.
 
 ## One-off migration scripts

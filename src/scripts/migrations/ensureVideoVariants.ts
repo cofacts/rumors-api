@@ -8,8 +8,8 @@
   Usage:
     node build/scripts/migrations/ensureVideoVariants.js \
       [--limit N] [--concurrency 5] [--from 2026-01-01T00:00:00Z] \
-      [--jobs-per-minute 90] [--max-consecutive-errors 10] [--retry-failed] \
-      [--dry-run]
+      [--jobs-per-minute 90] [--max-jobs N] [--max-consecutive-errors 10] \
+      [--retry-failed] [--dry-run]
 
   This is the second step of the backfill: run fillAttachmentMetadata.ts
   first, as the PREVIEW height of each job follows the orientation in the
@@ -37,6 +37,14 @@
   6. Otherwise a batch-mode job is created.
 
   Notes:
+  - Never run two at once: each reads the job list only when it starts, so both
+    would create, and pay for, a job for the same video. Wait for one run to
+    end before starting the next.
+  - --max-jobs caps the jobs a run may create, and so what it may cost. The run
+    ends once the cap is reached. A creation that failed counts too, as
+    Transcoder may have accepted it. --limit caps the articles walked instead:
+    repeating a run with the same --limit walks the same articles again.
+  - The exit code is 1 when any article ended in `error`.
   - Run it once more after the jobs end: that pass deletes the `discard.mp4`
     that each job left next to the variants.
   - Articles that share an attachment are handled once per run; the others
@@ -59,6 +67,9 @@ import { SingleBar } from 'cli-progress';
 
 import client from 'util/client';
 import getAllDocs from 'util/getAllDocs';
+import booleanValueCheck from 'util/booleanValueCheck';
+import nonEmptyCheck from 'util/nonEmptyCheck';
+import positiveIntegerCheck from 'util/positiveIntegerCheck';
 import mediaManager from 'util/mediaManager';
 import {
   VIDEO_VARIANTS,
@@ -72,7 +83,8 @@ import type { AttachmentMetadata } from 'util/mediaMetadata';
 /** The video stream that every Transcoder job writes next to the variants. */
 export const DISCARD_FILE = 'discard.mp4';
 
-const QUOTA_REGEX = /429|RESOURCE_EXHAUSTED/i;
+/** Not any error that contains "429": its job may exist already, and a retry would pay twice */
+const QUOTA_REGEX = /RESOURCE_EXHAUSTED/;
 
 const SCROLL_PAGE_SIZE = 20;
 const SCROLL_KEEP_ALIVE = '10m';
@@ -82,6 +94,7 @@ export type EnsureOptions = {
   concurrency: number;
   from?: string;
   jobsPerMinute: number;
+  maxJobs?: number;
   maxConsecutiveErrors: number;
   retryFailed?: boolean;
   dryRun: boolean;
@@ -104,6 +117,8 @@ export type Result =
   | 'created'
   /** --dry-run: a job would have been created */
   | 'would-create'
+  /** Needs a job, but the run has reached --max-jobs */
+  | 'over-max-jobs'
   /** Another article with the same attachment was handled earlier in this run */
   | 'shared'
   /** Something threw; run the script again to retry it */
@@ -161,13 +176,17 @@ async function withQuotaRetry<T>(
 
 /**
  * Brings one VIDEO article's variants up to date. See the steps at the top of this file.
+ *
+ * `reserveJob` is called right before a job is created, and returns false when the run may not
+ * create any more.
  */
 export async function ensureArticle(
   articleId: string,
   { attachmentHash, attachmentMetadata }: ArticleSource,
   opts: Pick<EnsureOptions, 'dryRun' | 'retryFailed'>,
   pace: () => Promise<void>,
-  latestJobs: Map<string, TranscoderJob> = new Map()
+  latestJobs: Map<string, TranscoderJob> = new Map(),
+  reserveJob: () => boolean = () => true
 ): Promise<Outcome> {
   if (!attachmentHash) return { articleId, result: 'no-media' };
   const base = { articleId, attachmentHash };
@@ -199,6 +218,8 @@ export async function ensureArticle(
   }
 
   if (!attachmentMetadata) return { ...base, result: 'no-metadata', missing };
+
+  if (!reserveJob()) return { ...base, result: 'over-max-jobs', missing };
 
   if (opts.dryRun) return { ...base, result: 'would-create', missing };
 
@@ -249,10 +270,19 @@ export default async function main(
     created: 0,
     'no-metadata': 0,
     'would-create': 0,
+    'over-max-jobs': 0,
     shared: 0,
     error: 0,
   } as Record<Result, number>;
   const pace = createPacer(opts.jobsPerMinute);
+
+  const { maxJobs = Infinity } = opts;
+  let reservedJobs = 0;
+  const reserveJob = () => {
+    if (!(reservedJobs < maxJobs)) return false;
+    reservedJobs++;
+    return true;
+  };
 
   const bar = new SingleBar({ stopOnComplete: true });
   bar.start(target, 0);
@@ -271,6 +301,10 @@ export default async function main(
   })) {
     if (opts.limit && started >= opts.limit) break;
     if (pending.size >= opts.concurrency) await Promise.race(pending);
+    if (!(reservedJobs < maxJobs)) {
+      console.info(`[ensureVideoVariants] reached --max-jobs ${maxJobs}`);
+      break;
+    }
     if (consecutiveErrors >= opts.maxConsecutiveErrors) {
       stopped = true;
       break;
@@ -286,7 +320,14 @@ export default async function main(
       try {
         outcome = isShared
           ? { articleId: doc._id, attachmentHash, result: 'shared' }
-          : await ensureArticle(doc._id, doc._source, opts, pace, latestJobs);
+          : await ensureArticle(
+              doc._id,
+              doc._source,
+              opts,
+              pace,
+              latestJobs,
+              reserveJob
+            );
       } catch (e) {
         console.error(`[ensureVideoVariants] article ${doc._id} failed:`, e);
         outcome = {
@@ -342,23 +383,38 @@ export default async function main(
   return counts;
 }
 
-/* istanbul ignore if */
-if (require.main === module) {
-  const argv = yargs
+/**
+ * Reads the command line. Exits with an error on an unknown or incomplete option: `--max-job 50`
+ * or `--dryrun` would otherwise be ignored, and the run would go on without it.
+ */
+export function parseArgs(args: string[]) {
+  return yargs(args)
     .options({
-      limit: { type: 'number', description: 'Max articles to process.' },
-      concurrency: { type: 'number', default: 5 },
+      limit: {
+        type: 'number',
+        requiresArg: true,
+        description: 'Max articles to process.',
+      },
+      concurrency: { type: 'number', requiresArg: true, default: 5 },
       from: {
         type: 'string',
+        requiresArg: true,
         description: 'Only articles with createdAt >= this ISO timestamp.',
       },
       'jobs-per-minute': {
         type: 'number',
+        requiresArg: true,
         default: 90,
         description: 'Max Transcoder jobs created a minute.',
       },
+      'max-jobs': {
+        type: 'number',
+        requiresArg: true,
+        description: 'Max Transcoder jobs to create, each of which is billed.',
+      },
       'max-consecutive-errors': {
         type: 'number',
+        requiresArg: true,
         default: 10,
         description:
           'Stop the run after this many articles in a row end in `error`.',
@@ -375,19 +431,42 @@ if (require.main === module) {
           'Report what would be done; create, save and delete nothing.',
       },
     })
+    .check(
+      positiveIntegerCheck([
+        'limit',
+        'concurrency',
+        'jobs-per-minute',
+        'max-jobs',
+        'max-consecutive-errors',
+      ])
+    )
+    .check(booleanValueCheck(args, ['dry-run', 'retry-failed']))
+    .check(nonEmptyCheck(['from']))
+    .demandCommand(0, 0)
+    .strict()
     .help('help')
     .parseSync();
+}
+
+/* istanbul ignore if */
+if (require.main === module) {
+  const argv = parseArgs(process.argv.slice(2));
 
   main({
     limit: argv.limit,
     concurrency: argv.concurrency,
     from: argv.from,
     jobsPerMinute: argv['jobs-per-minute'],
+    maxJobs: argv['max-jobs'],
     maxConsecutiveErrors: argv['max-consecutive-errors'],
     retryFailed: argv['retry-failed'],
     dryRun: argv['dry-run'],
-  }).catch((e) => {
-    console.error(e);
-    process.exit(1);
-  });
+  })
+    .then((counts) => {
+      if (counts.error > 0) process.exitCode = 1;
+    })
+    .catch((e) => {
+      console.error(e);
+      process.exit(1);
+    });
 }

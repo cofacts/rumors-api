@@ -107,6 +107,28 @@ async function getLocationPath(client) {
   return client.locationPath(projectId, location);
 }
 
+const GRPC_RESOURCE_EXHAUSTED = 8;
+const GRPC_UNAVAILABLE = 14;
+
+/**
+ * Retries each page of the job list. Transcoder allows 100 list requests a minute, and a full
+ * backfill leaves over 200 pages of jobs, so the wait must outlast the one-minute quota window.
+ */
+const LIST_JOBS_CALL_OPTIONS = {
+  retry: {
+    retryCodes: [GRPC_RESOURCE_EXHAUSTED, GRPC_UNAVAILABLE],
+    backoffSettings: {
+      initialRetryDelayMillis: 1000,
+      retryDelayMultiplier: 2,
+      maxRetryDelayMillis: 30000,
+      initialRpcTimeoutMillis: 60000,
+      rpcTimeoutMultiplier: 1,
+      maxRpcTimeoutMillis: 60000,
+      totalTimeoutMillis: 300000,
+    },
+  },
+};
+
 /**
  * Lists the Transcoder jobs that Transcoder still keeps (by default for 30 days after they
  * end), and picks the latest one for each output folder. The ensure-variants script reads it
@@ -121,7 +143,10 @@ export async function listLatestVideoVariantJobs() {
   /** @type {Map<string, TranscoderJob>} */
   const latest = new Map();
   let listed = 0;
-  for await (const job of client.listJobsAsync({ parent, pageSize: 100 })) {
+  for await (const job of client.listJobsAsync(
+    { parent, pageSize: 100 },
+    LIST_JOBS_CALL_OPTIONS
+  )) {
     listed++;
     // `job.outputUri` is input only and always empty here; Transcoder copies it to the config
     const outputUri = job.config?.output?.uri;

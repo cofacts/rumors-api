@@ -53,6 +53,7 @@ jest.mock('cli-progress', () => ({
 
 import { loadFixtures, unloadFixtures } from 'util/fixtures';
 import main, {
+  parseArgs,
   ensureArticle,
   createPacer,
   DISCARD_FILE,
@@ -276,10 +277,10 @@ describe('ensureArticle', () => {
 
   it('does not retry an error that is not about the quota', async () => {
     withVariants([]);
-    mockCreateJob.mockRejectedValue(new Error('7 PERMISSION_DENIED'));
+    mockCreateJob.mockRejectedValue(new Error('4 DEADLINE_EXCEEDED: 4290ms'));
 
     await expect(ensureArticle('a1', SOURCE, opts, pace)).rejects.toThrow(
-      'PERMISSION_DENIED'
+      'DEADLINE_EXCEEDED'
     );
     expect(mockCreateJob).toHaveBeenCalledTimes(1);
   });
@@ -451,6 +452,47 @@ describe('main', () => {
     expect(Object.values(counts).reduce((sum, n) => sum + n, 0)).toBe(1);
   });
 
+  it('creates at most --max-jobs jobs, also when articles run at once', async () => {
+    const counts = await run({ concurrency: 5, maxJobs: 2 });
+
+    expect(mockCreateJob).toHaveBeenCalledTimes(2);
+    expect(counts.created).toBe(2);
+  });
+
+  it('continues with the next videos when --max-jobs is repeated', async () => {
+    const created = new Map();
+    mockCreateJob.mockImplementation(async (entry) => {
+      const { id } = entry as { id: string };
+      created.set(`gs://bucket/media/video/${id}/`, {
+        name: JOB,
+        state: 'PENDING',
+      });
+      return { name: JOB, state: 'PENDING' };
+    });
+    mockListJobs.mockImplementation(async () => new Map(created));
+
+    await run({ maxJobs: 1 });
+    await run({ maxJobs: 1 });
+
+    expect(created.size).toBe(2);
+  });
+
+  it('counts a job whose creation failed towards --max-jobs', async () => {
+    mockCreateJob.mockRejectedValue(new Error('4 DEADLINE_EXCEEDED'));
+
+    const counts = await run({ maxJobs: 1 });
+
+    expect(mockCreateJob).toHaveBeenCalledTimes(1);
+    expect(counts.error).toBe(1);
+  });
+
+  it('applies --max-jobs to a dry run', async () => {
+    const counts = await run({ maxJobs: 1, dryRun: true });
+
+    expect(counts['would-create']).toBe(1);
+    expect(mockCreateJob).not.toHaveBeenCalled();
+  });
+
   it('stops after too many errors in a row', async () => {
     mockMediaGet.mockRejectedValue(new Error('403 Forbidden'));
 
@@ -469,5 +511,54 @@ describe('main', () => {
 
     expect(counts.error).toBe(1);
     expect(Object.values(counts).reduce((sum, n) => sum + n, 0)).toBe(8);
+  });
+});
+
+describe('parseArgs', () => {
+  it.each([
+    [['--max-job', '50']],
+    [['--max-jobs']],
+    [['--max-jobs', '--dry-run']],
+    [['--max-jobs', 'abc']],
+    [['--max-jobs', '0']],
+    [['--limit', '-5']],
+    [['--from']],
+    [['--dryrun']],
+    [['--dry-run=yes']],
+    [['--dry-run=True']],
+    [['--dry-run=']],
+    [['--dryRun=1']],
+    [['--retry-failed=yes']],
+    [['--from', '']],
+    [['--from=']],
+    [['--', '--dry-run', '--max-jobs', '50']],
+  ])('exits with an error on %j', (args) => {
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const exit = jest.spyOn(process, 'exit').mockImplementation(((
+      code: number
+    ) => {
+      throw new Error(`exit ${code}`);
+    }) as unknown as typeof process.exit);
+
+    expect(() => parseArgs(args)).toThrow('exit 1');
+    expect(exit).toHaveBeenCalledWith(1);
+  });
+
+  it('reads the options', () => {
+    expect(parseArgs(['--max-jobs', '50', '--dry-run'])).toMatchObject({
+      'max-jobs': 50,
+      'dry-run': true,
+      'jobs-per-minute': 90,
+    });
+  });
+
+  it.each([
+    [['--dry-run'], true],
+    [['--dry-run=true'], true],
+    [['--dry-run=false'], false],
+    [['--no-dry-run'], false],
+    [['--from=2026-01-01T00:00:00Z'], false],
+  ])('reads %j as dry-run %s', (args, dryRun) => {
+    expect(parseArgs(args)['dry-run']).toBe(dryRun);
   });
 });
