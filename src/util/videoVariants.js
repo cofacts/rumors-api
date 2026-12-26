@@ -120,11 +120,20 @@ export async function listLatestVideoVariantJobs() {
 
   /** @type {Map<string, TranscoderJob>} */
   const latest = new Map();
+  let listed = 0;
   for await (const job of client.listJobsAsync({ parent, pageSize: 100 })) {
-    if (!job.outputUri) continue;
-    const prev = latest.get(job.outputUri);
+    listed++;
+    // `job.outputUri` is input only and always empty here; Transcoder copies it to the config
+    const outputUri = job.config?.output?.uri;
+    if (!outputUri) continue;
+    const prev = latest.get(outputUri);
     if (!prev || toMillis(job.createTime) > toMillis(prev.createTime))
-      latest.set(job.outputUri, job);
+      latest.set(outputUri, job);
+  }
+  if (listed > 0 && latest.size === 0) {
+    console.warn(
+      `[listLatestVideoVariantJobs] none of the ${listed} listed job(s) has config.output.uri; videos that already have a job may get another one`
+    );
   }
   return latest;
 }
