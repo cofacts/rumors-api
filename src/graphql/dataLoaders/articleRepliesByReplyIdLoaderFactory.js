@@ -18,6 +18,9 @@ export default () =>
             },
           },
         },
+        // Elasticsearch returns only 10 articles by default
+        size: 10000,
+        _source: ['articleReplies'],
       });
     });
 
