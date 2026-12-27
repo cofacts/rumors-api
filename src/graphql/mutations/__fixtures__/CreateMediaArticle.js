@@ -44,8 +44,37 @@ export default {
     references: [{ type: 'LINE' }],
   },
   '/ydocs/doc/openedImage': { ydoc: 'opened' },
+  // Someone starts typing just before the transcript is written
+  '/articles/doc/racedImage': {
+    text: '',
+    attachmentHash: 'raced_image_hash',
+    replyRequestCount: 1,
+    references: [{ type: 'LINE' }],
+  },
+  '/articles/doc/racedOpenedImage': {
+    text: '',
+    attachmentHash: 'racedOpened_image_hash',
+    replyRequestCount: 1,
+    references: [{ type: 'LINE' }],
+  },
+  '/ydocs/doc/racedOpenedImage': { ydoc: 'opened' },
+  // Writing the ydoc fails
+  '/articles/doc/failedImage': {
+    text: '',
+    attachmentHash: 'failed_image_hash',
+    replyRequestCount: 1,
+    references: [{ type: 'LINE' }],
+  },
   ...Object.fromEntries(
-    ['edited', 'cleared', 'untouched', 'opened'].map((name) => [
+    [
+      'edited',
+      'cleared',
+      'untouched',
+      'opened',
+      'raced',
+      'racedOpened',
+      'failed',
+    ].map((name) => [
       `/airesponses/doc/${name}`,
       {
         docId: `${name}_image_hash`,

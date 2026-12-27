@@ -5,6 +5,7 @@ import gql from 'util/GraphQL';
 import { loadFixtures, unloadFixtures } from 'util/fixtures';
 import client from 'util/client';
 import fixtures from '../__fixtures__/CreateMediaArticle';
+import { writeAITranscript } from '../CreateMediaArticle';
 import { getReplyRequestId } from '../CreateOrUpdateReplyRequest';
 import mediaManager from 'util/mediaManager';
 import archiveUrlsFromText from 'util/archiveUrlsFromText';
@@ -906,6 +907,72 @@ describe('creation', () => {
 
       // Cleanup
       await client.delete({ index: 'ydocs', id: 'untouchedImage' });
+    });
+
+    it.each(['raced', 'racedOpened'])(
+      'keeps what people type just before the transcript is written (%s)',
+      async (name) => {
+        const typedYdoc = { ydoc: 'typed by people' };
+        const originalGet = client.get.bind(client);
+        const getSpy = jest
+          .spyOn(client, 'get')
+          .mockImplementation(async (params, ...rest) => {
+            const result = await originalGet(params, ...rest);
+            if (params.index === 'ydocs') {
+              getSpy.mockRestore();
+              await client.index({
+                index: 'ydocs',
+                id: params.id,
+                document: typedYdoc,
+              });
+            }
+            return result;
+          });
+
+        const { article, ydoc } = await submitAgain(name);
+        expect(article.text).toBe('');
+        expect(ydoc).toEqual(typedYdoc);
+
+        // Cleanup
+        await client.delete({ index: 'ydocs', id: `${name}Image` });
+      }
+    );
+
+    it('leaves the text empty when the ydoc cannot be written', async () => {
+      await client.index({
+        index: 'ydocs',
+        id: 'failedImage',
+        document: { ydoc: 'opened' },
+      });
+      const originalIndex = client.index.bind(client);
+      const indexSpy = jest
+        .spyOn(client, 'index')
+        .mockImplementation((params, ...rest) =>
+          params.index === 'ydocs'
+            ? Promise.reject(new Error('Cannot write ydoc'))
+            : originalIndex(params, ...rest)
+        );
+
+      const { article, ydoc } = await submitAgain('failed');
+      indexSpy.mockRestore();
+      expect(article.text).toBe('');
+      expect(ydoc).toEqual({ ydoc: 'opened' });
+
+      // Cleanup
+      await client.delete({ index: 'ydocs', id: 'failedImage' });
+    });
+
+    it('is replaced with its history by writeAITranscript', async () => {
+      await writeAITranscript('editedImage', 'New AI transcript');
+
+      const [{ _source: article }, { _source: ydoc }] = await Promise.all(
+        ['articles', 'ydocs'].map((index) =>
+          client.get({ index, id: 'editedImage' })
+        )
+      );
+      expect(article.text).toBe('New AI transcript');
+      expect(ydoc.versions).toHaveLength(1);
+      expect(ydoc.versions[0].snapshot).not.toBe('v1');
     });
   });
 
