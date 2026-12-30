@@ -166,6 +166,20 @@ describe('UpdateUser', () => {
       expect(result.data.GetUser.bio).toBe('');
     });
 
+    it('is cleared when it only has whitespace', async () => {
+      const { errors } = await updateUser(`bio: "  \\n "`, userId);
+
+      expect(errors).toBe(undefined);
+      expect((await getUser(userId)).bio).toBe('');
+    });
+
+    it('is trimmed, keeping the whitespace inside', async () => {
+      const { errors } = await updateUser(`bio: " a b\\n\\nc \\n"`, userId);
+
+      expect(errors).toBe(undefined);
+      expect((await getUser(userId)).bio).toBe('a b\n\nc');
+    });
+
     it('is cleared along with other updates', async () => {
       const { errors } = await updateUser(`name: "new", bio: ""`, userId);
 

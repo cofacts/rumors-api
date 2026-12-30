@@ -30,7 +30,7 @@ export default {
         slug,
         avatarType,
         avatarData,
-        bio,
+        bio: bio?.trim(),
       },
       // An empty bio clears it; other empty strings are ignored here
       (v, key) => v === undefined || v === null || (v === '' && key !== 'bio')
