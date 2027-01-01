@@ -215,6 +215,7 @@ const router = createRouter({
         // Add potential error responses based on the handler
         400: Type.Object({ message: Type.String() }), // e.g., old media missing and force=false
         404: Type.Object({ message: Type.String() }), // e.g., article not found
+        409: Type.Object({ message: Type.String() }), // same image ID or concurrent article update
         500: Type.Object({ message: Type.String() }), // Internal server error
       },
     },

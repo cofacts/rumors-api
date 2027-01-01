@@ -234,7 +234,7 @@ $ node build/scripts/removeArticleReply.js --userId=<userId> --articleId=<articl
 -  For more options, run the above script with `--help` or see the file level comments.
 
 ### Replace the media of an article
-- This command replaces all the variants of a media article's file on GCS with the variants of the new file.
+- This command stores and verifies the new media before updating the article's attachment reference. Previous objects are retained because other articles may share their media ID. If the replacement has the same existing image ID, the command reports a conflict instead of overwriting shared media (image IDs are perceptual hashes).
 
 ```
 $ node build/scripts/replaceMedia.js --articleId=<articleId> --url=<new-file-url>

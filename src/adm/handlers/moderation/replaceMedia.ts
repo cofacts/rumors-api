@@ -1,6 +1,8 @@
 import { HTTPError } from 'fets';
-import replaceMediaScript from 'scripts/replaceMedia';
-import client from 'util/client'; // Moved to top
+import { errors } from '@elastic/elasticsearch';
+import replaceMediaScript, {
+  SameImageMediaIdError,
+} from 'scripts/replaceMedia';
 
 type ReplaceMediaParams = {
   articleId: string;
@@ -14,42 +16,28 @@ async function replaceMediaHandler({
   force = false,
 }: ReplaceMediaParams): Promise<{ attachmentHash: string }> {
   try {
-    // The original script logs the new hash but doesn't return it.
-    // We'll run the script and then fetch the article again to get the updated hash.
-    await replaceMediaScript({ articleId, url, force });
-
-    const { _source: updatedArticle } = await client.get<{
-      attachmentHash: string;
-    }>({
-      index: 'articles',
-      id: articleId,
-    });
-
-    if (!updatedArticle) {
-      // This case might happen if the article was deleted between the script run and the fetch
-      throw new HTTPError(
-        404,
-        `Article ${articleId} not found after update attempt.`
-      );
+    const attachmentHash = await replaceMediaScript({ articleId, url, force });
+    return { attachmentHash };
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    if (
+      e instanceof SameImageMediaIdError ||
+      (e instanceof errors.ResponseError && e.statusCode === 409)
+    ) {
+      throw new HTTPError(409, message);
     }
-
-    return { attachmentHash: updatedArticle.attachmentHash };
-  } catch (e: any) {
-    // Handle known errors from the script or client
-    if (e.message.includes('not found')) {
-      // Could be article not found initially, or after update attempt
-      throw new HTTPError(404, e.message);
+    if (message.includes('not found')) {
+      throw new HTTPError(404, message);
     }
-    if (e.message.includes('has no corresponding media entry') && !force) {
-      // Error from replaceMediaScript if old media entry is missing and force=false
-      throw new HTTPError(400, e.message);
+    if (message.includes('has no corresponding media entry') && !force) {
+      throw new HTTPError(400, message);
     }
     // Re-throw unknown errors after logging
     console.error('[replaceMediaHandler] Unexpected error:', e);
     throw new HTTPError(
       500,
       `Error replacing media for article ${articleId}: ${
-        e.message || 'Unknown error'
+        message || 'Unknown error'
       }`
     );
   }

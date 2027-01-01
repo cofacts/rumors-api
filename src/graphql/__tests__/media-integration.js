@@ -271,16 +271,22 @@ if (process.env.GCS_CREDENTIALS && process.env.GCS_BUCKET_NAME) {
 
     await replaceMedia({ articleId, url: `${serverUrl}/replaced.jpg` });
 
+    // Old signed URLs remain readable for any other article that shares the media.
     const resp = await fetch(articleBeforeReplace.data.GetArticle.thumbnailUrl);
-    expect(resp.status).toBe(404);
+    expect(resp.status).toBe(200);
 
     const articleAfterReplace = await gql`
       query ($articleId: String!) {
         GetArticle(id: $articleId) {
           attachmentHash
+          thumbnailUrl: attachmentUrl(variant: THUMBNAIL)
         }
       }
     `({ articleId }, context);
+
+    expect(
+      (await fetch(articleAfterReplace.data.GetArticle.thumbnailUrl)).status
+    ).toBe(200);
 
     expect(
       articleAfterReplace.data.GetArticle.attachmentHash
