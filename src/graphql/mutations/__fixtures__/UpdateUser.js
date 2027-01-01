@@ -19,4 +19,8 @@ export default {
     email: 'user2@example.com',
     slug: 'test-user-2',
   },
+  '/users/doc/userWithBio': {
+    name: 'user with bio',
+    bio: 'original bio',
+  },
 };

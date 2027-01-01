@@ -141,6 +141,76 @@ describe('UpdateUser', () => {
     expect(await getUser('testUser1')).toMatchSnapshot();
   });
 
+  describe('bio', () => {
+    const userId = 'userWithBio';
+    afterEach(() => resetFrom(fixtures, `/users/doc/${userId}`));
+
+    it('is cleared by an empty string, even as the only field', async () => {
+      const { data, errors } = await updateUser(`bio: ""`, userId);
+
+      expect(errors).toBe(undefined);
+      expect(data.updatedUser).toMatchObject({
+        name: 'user with bio',
+        bio: '',
+      });
+      expect((await getUser(userId)).bio).toBe('');
+
+      const result = await gql`
+        query ($id: String) {
+          GetUser(id: $id) {
+            bio
+          }
+        }
+      `({ id: userId });
+      expect(result.errors).toBe(undefined);
+      expect(result.data.GetUser.bio).toBe('');
+    });
+
+    it('is cleared when it only has whitespace', async () => {
+      const { errors } = await updateUser(`bio: "  \\n "`, userId);
+
+      expect(errors).toBe(undefined);
+      expect((await getUser(userId)).bio).toBe('');
+    });
+
+    it('is trimmed, keeping the whitespace inside', async () => {
+      const { errors } = await updateUser(`bio: " a b\\n\\nc \\n"`, userId);
+
+      expect(errors).toBe(undefined);
+      expect((await getUser(userId)).bio).toBe('a b\n\nc');
+    });
+
+    it('is cleared along with other updates', async () => {
+      const { errors } = await updateUser(`name: "new", bio: ""`, userId);
+
+      expect(errors).toBe(undefined);
+      expect(await getUser(userId)).toMatchObject({ name: 'new', bio: '' });
+    });
+
+    it.each(['name: "new"', 'name: "new", bio: null'])(
+      'is kept when given { %s }',
+      async (variables) => {
+        const { errors } = await updateUser(variables, userId);
+
+        expect(errors).toBe(undefined);
+        expect(await getUser(userId)).toMatchObject({
+          name: 'new',
+          bio: 'original bio',
+        });
+      }
+    );
+
+    it('is cleared without clearing an empty name', async () => {
+      const { errors } = await updateUser(`name: "", bio: ""`, userId);
+
+      expect(errors).toBe(undefined);
+      expect(await getUser(userId)).toMatchObject({
+        name: 'user with bio',
+        bio: '',
+      });
+    });
+  });
+
   afterAll(() => {
     MockDate.reset();
     return unloadFixtures(fixtures);

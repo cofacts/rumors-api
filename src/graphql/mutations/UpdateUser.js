@@ -30,9 +30,10 @@ export default {
         slug,
         avatarType,
         avatarData,
-        bio,
+        bio: bio?.trim(),
       },
-      (v) => v === undefined || v === null || v === ''
+      // An empty bio clears it; other empty strings are ignored here
+      (v, key) => v === undefined || v === null || (v === '' && key !== 'bio')
     );
 
     if (Object.keys(doc).length === 1)
