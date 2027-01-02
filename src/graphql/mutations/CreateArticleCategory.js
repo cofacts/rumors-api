@@ -57,7 +57,7 @@ export async function createArticleCategory({
       /**
        * Check if the category is already connected in the article.
        * If connected with not default status, then set to default status.
-       * If connected with NORMAL status, then do nothing.
+       * If connected with NORMAL status, then do nothing. Blocked users must not hide it.
        * Otherwise, do update.
        */
       source: `
@@ -67,7 +67,7 @@ export async function createArticleCategory({
 
         if (found.isPresent()) {
           HashMap ar = found.get();
-          if (ar.get('status').equals(params.defaultStatus)) {
+          if (ar.get('status').equals('NORMAL') || ar.get('status').equals(params.defaultStatus)) {
             ctx.op = 'none';
           } else {
             ar.put('status', params.defaultStatus);
@@ -77,10 +77,11 @@ export async function createArticleCategory({
           }
         } else {
           ctx._source.articleCategories.add(params.articleCategory);
-          ctx._source.normalArticleCategoryCount = ctx._source.articleCategories.stream().filter(
-            ar -> ar.get('status').equals('NORMAL')
-          ).count();
         }
+
+        ctx._source.normalArticleCategoryCount = ctx._source.articleCategories.stream().filter(
+          ar -> ar.get('status').equals('NORMAL')
+        ).count();
       `,
       lang: 'painless',
       params: { articleCategory, defaultStatus },

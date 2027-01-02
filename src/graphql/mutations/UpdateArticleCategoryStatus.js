@@ -1,5 +1,6 @@
 import { GraphQLString, GraphQLNonNull, GraphQLList } from 'graphql';
 import client from 'util/client';
+import { assertUser, getContentDefaultStatus } from 'util/user';
 import ArticleCategory from 'graphql/models/ArticleCategory';
 import ArticleCategoryStatusEnum from 'graphql/models/ArticleCategoryStatusEnum';
 
@@ -13,11 +14,13 @@ export default {
       type: new GraphQLNonNull(ArticleCategoryStatusEnum),
     },
   },
-  async resolve(
-    rootValue,
-    { articleId, categoryId, status },
-    { userId, appId }
-  ) {
+  async resolve(rootValue, { articleId, categoryId, status }, { user }) {
+    assertUser(user);
+
+    // If user want to change status to "NORMAL", use the "default" content state for the user instead
+    const targetStatus =
+      status === 'NORMAL' ? getContentDefaultStatus(user) : status;
+
     const {
       result,
       get: { _source },
@@ -51,9 +54,9 @@ export default {
       `,
         params: {
           categoryId,
-          userId,
-          appId,
-          status,
+          userId: user.id,
+          appId: user.appId,
+          status: targetStatus,
           updatedAt: new Date().toISOString(),
         },
         lang: 'painless',

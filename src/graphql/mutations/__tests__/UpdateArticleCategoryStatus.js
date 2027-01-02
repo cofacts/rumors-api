@@ -1,6 +1,7 @@
 import gql from 'util/GraphQL';
 import { loadFixtures, unloadFixtures, resetFrom } from 'util/fixtures';
 import client from 'util/client';
+import { AUTH_ERROR_MSG } from 'util/user';
 import MockDate from 'mockdate';
 import fixtures from '../__fixtures__/UpdateArticleCategoryStatus';
 
@@ -25,7 +26,7 @@ describe('UpdateArticleCategoryStatus', () => {
           updatedAt
         }
       }
-    `({}, { userId, appId });
+    `({}, { user: { id: userId, appId } });
 
     expect(errors).toMatchSnapshot();
   });
@@ -57,7 +58,7 @@ describe('UpdateArticleCategoryStatus', () => {
           updatedAt
         }
       }
-    `({}, { userId, appId });
+    `({}, { user: { id: userId, appId } });
 
     expect(errors).toBeUndefined();
     expect(data).toMatchSnapshot();
@@ -79,6 +80,46 @@ describe('UpdateArticleCategoryStatus', () => {
     // Cleanup
     await resetFrom(fixtures, '/articles/doc/normal');
     await resetFrom(fixtures, '/articles/doc/deleted');
+  });
+
+  it('keeps the category of a blocked user hidden', async () => {
+    const { data, errors } = await gql`
+      mutation {
+        UpdateArticleCategoryStatus(
+          articleId: "blocked"
+          categoryId: "category"
+          status: NORMAL
+        ) {
+          status
+        }
+      }
+    `(
+      {},
+      { user: { id: 'foo', appId: 'test', blockedReason: 'Announcement url' } }
+    );
+
+    expect(errors).toBeUndefined();
+    expect(data.UpdateArticleCategoryStatus).toEqual([{ status: 'BLOCKED' }]);
+
+    const { _source } = await client.get({ index: 'articles', id: 'blocked' });
+    expect(_source.articleCategories[0].status).toBe('BLOCKED');
+    expect(_source.normalArticleCategoryCount).toBe(0);
+  });
+
+  it('requires login', async () => {
+    const { errors } = await gql`
+      mutation {
+        UpdateArticleCategoryStatus(
+          articleId: "normal"
+          categoryId: "category"
+          status: DELETED
+        ) {
+          status
+        }
+      }
+    `({}, {});
+
+    expect(errors[0].message).toBe(AUTH_ERROR_MSG);
   });
 
   afterEach(() => {

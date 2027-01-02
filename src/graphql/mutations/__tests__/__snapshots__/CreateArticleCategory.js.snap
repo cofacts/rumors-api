@@ -63,6 +63,7 @@ Object {
       "userId": "test2",
     },
   ],
+  "normalArticleCategoryCount": 1,
   "references": Array [
     Object {
       "type": "LINE",

@@ -220,6 +220,7 @@ describe('CreateArticleCategory', () => {
       id: articleId,
     });
     expect(_source).toMatchSnapshot();
+    expect(_source.normalArticleCategoryCount).toBe(1);
 
     await resetFrom(fixtures, '/articles/doc/articleHasDeletedArticleCategory');
   });
@@ -270,6 +271,31 @@ describe('CreateArticleCategory', () => {
     expect(_source.normalArticleCategoryCount).toBe(0);
 
     await resetFrom(fixtures, '/articles/doc/createArticleCategory1');
+  });
+
+  it('does not let blocked users hide a category that others added', async () => {
+    const articleId = 'articleHasNormalArticleCategory';
+
+    const { errors } = await gql`
+      mutation ($articleId: String!, $categoryId: String!) {
+        CreateArticleCategory(articleId: $articleId, categoryId: $categoryId) {
+          status
+        }
+      }
+    `(
+      { articleId, categoryId: 'createArticleCategory2' },
+      {
+        user: {
+          id: 'iAmBlocked',
+          appId: 'test',
+          blockedReason: 'Announcement url',
+        },
+      }
+    );
+    expect('' + errors[0]).toMatch(/Cannot add articleCategory/);
+
+    const { _source } = await client.get({ index: 'articles', id: articleId });
+    expect(_source).toEqual(fixtures[`/articles/doc/${articleId}`]);
   });
 
   afterAll(() => unloadFixtures(fixtures));

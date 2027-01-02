@@ -19,6 +19,16 @@ export default {
       },
     ],
   },
+  '/articles/doc/blocked': {
+    articleCategories: [
+      {
+        categoryId: 'category',
+        userId: 'foo',
+        appId: 'test',
+        status: 'BLOCKED',
+      },
+    ],
+  },
   '/articles/doc/deleted': {
     articleCategories: [
       {
