@@ -408,8 +408,8 @@ export const noAttachmentHashFixtures = {
 // The fixtures below are loaded only in the kNN tests that need them, to keep
 // the snapshots of the default fixtures unaffected.
 
-// Embedding made before for media, read by the kNN retriever test when the
-// media cannot be uploaded.
+// Embeddings made before, read by the kNN retriever tests: for media that cannot
+// be uploaded, and for a query text when not logged in.
 //
 export const knnRetrieverFixtures = {
   '/airesponses/doc/knn-media-reuse': {
@@ -419,6 +419,15 @@ export const knnRetrieverFixtures = {
     createdAt: '2026-01-01T00:00:00.000Z',
     request: 'gemini-embedding-2/768/raw-v1',
     embeddings: [{ vector: [0.9, 0.8, 0.7] }],
+  },
+  '/airesponses/doc/knn-query-text-reuse': {
+    type: 'EMBEDDING',
+    docId:
+      'query-text:cached query@gemini-embedding-2/768/query-similarity-prefix-v1',
+    status: 'SUCCESS',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    request: 'gemini-embedding-2/768/query-similarity-prefix-v1',
+    embeddings: [{ vector: [0.6, 0.5, 0.4] }],
   },
 };
 

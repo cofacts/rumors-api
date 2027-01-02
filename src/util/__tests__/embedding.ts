@@ -344,7 +344,7 @@ describe('createEmbedding', () => {
       createEmbedding(
         { id: 'anon-doc', type: 'text' },
         [{ text: 'anonymous query' }],
-        // JS callers (ListArticles / ListReplies) pass null when not logged in
+        // Callers check the login first; this guards a JS caller that forgets
         null as unknown as typeof user,
         { role: 'query' }
       )

@@ -52,6 +52,9 @@ jest.mock('util/embedding', () => ({
   isEmbeddedMediaType: jest.requireActual('util/embedding').isEmbeddedMediaType,
 }));
 
+/** Context of a logged-in user; query embeddings are only created for one */
+const loggedIn = { user: { id: 'u', appId: 'a' }, userId: 'u', appId: 'a' };
+
 /** kNN thresholds for every doc type, as the embedding filter */
 const emb = (similarity) => ({
   textDocSimilarity: similarity,
@@ -1331,9 +1334,7 @@ describe('ListArticles kNN retriever', () => {
   // "ListArticles kNN ranking" below.
   const baseContext = {
     loaders: { urlLoader: { load: jest.fn().mockResolvedValue(null) } },
-    userId: 'u',
-    appId: 'a',
-    user: { id: 'u', appId: 'a' },
+    ...loggedIn,
   };
 
   beforeAll(() => loadFixtures(knnRetrieverFixtures));
@@ -1399,6 +1400,28 @@ describe('ListArticles kNN retriever', () => {
 
     expect(createEmbedding).toHaveBeenCalledTimes(1);
     expect(getKnnVector(result)).toBeUndefined();
+  });
+
+  it('only uses the query embedding made before when not logged in', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const search = (like) =>
+      ListArticles.resolve(
+        {},
+        { filter: { moreLikeThis: { like }, embedding: emb(0.6) } },
+        { ...baseContext, user: null, userId: undefined, appId: undefined }
+      );
+
+    try {
+      expect(getKnnVector(await search('cached query'))).toEqual([
+        0.6, 0.5, 0.4,
+      ]);
+      // Not made before: BM25 only, and not logged as a failure.
+      expect(getKnnVector(await search('covid'))).toBeUndefined();
+      expect(createEmbedding).not.toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('uploads the media that media manager does not have, then adds kNN', async () => {
@@ -1702,7 +1725,7 @@ describe('ListArticles kNN search with highlight', () => {
   `;
 
   it('returns the BM25 highlights when kNN is applied', async () => {
-    const { data, errors } = await query({ embedding: emb(0.8) });
+    const { data, errors } = await query({ embedding: emb(0.8) }, loggedIn);
     expect(errors).toBeUndefined();
     expect(createEmbedding).toHaveBeenCalledTimes(1);
 
@@ -1779,7 +1802,7 @@ describe('ListArticles kNN pagination', () => {
   `;
 
   it('paginates through and counts all kNN matches', async () => {
-    const page1 = await query();
+    const page1 = await query({}, loggedIn);
     expect(page1.errors).toBeUndefined();
     expect(page1.data.ListArticles.totalCount).toBe(3);
     const page1Edges = page1.data.ListArticles.edges;
@@ -1788,9 +1811,10 @@ describe('ListArticles kNN pagination', () => {
       'knnPage2',
     ]);
 
-    const page2 = await query({
-      after: page1Edges[page1Edges.length - 1].cursor,
-    });
+    const page2 = await query(
+      { after: page1Edges[page1Edges.length - 1].cursor },
+      loggedIn
+    );
     expect(page2.errors).toBeUndefined();
     expect(page2.data.ListArticles.totalCount).toBe(3);
     expect(page2.data.ListArticles.edges.map(({ node }) => node.id)).toEqual([
@@ -1839,7 +1863,7 @@ describe('ListArticles kNN ranking', () => {
     `;
 
     it('sorts by relevance when orderBy is not given', async () => {
-      const { data: sorted } = await query({ embedding: emb(0.8) });
+      const { data: sorted } = await query({ embedding: emb(0.8) }, loggedIn);
       const { data, errors } = await gql`
         query ($embedding: ArticleEmbeddingFilter) {
           ListArticles(
@@ -1856,13 +1880,13 @@ describe('ListArticles kNN ranking', () => {
             }
           }
         }
-      `({ embedding: emb(0.8) });
+      `({ embedding: emb(0.8) }, loggedIn);
       expect(errors).toBeUndefined();
       expect(data).toEqual(sorted);
     });
 
     it('returns what either BM25 or kNN finds, ranked by BM25', async () => {
-      const { data, errors } = await query({ embedding: emb(0.8) });
+      const { data, errors } = await query({ embedding: emb(0.8) }, loggedIn);
       expect(errors).toBeUndefined();
 
       // Similarity: NoKeyword 0.99 > WeakKeyword 0.95 > StrongKeyword 0.85,
@@ -1992,14 +2016,13 @@ describe('ListArticles kNN per doc type', () => {
     }
   `;
   const ids = ({ data }) => data.ListArticles.edges.map(({ node }) => node.id);
-  const user = { userId: 'u', appId: 'a' };
 
   it('finds the nearest of each doc type with the default thresholds', async () => {
     // More than 100 text docs (0.9) are closer than the video (0.75) and the
     // image (0.76); they still come up, since each doc type has its own kNN.
     const result = await query(
       { filter: { moreLikeThis: { like: 'zzz' }, embedding: {} } },
-      user
+      loggedIn
     );
     expect(result.errors).toBeUndefined();
     expect(ids(result)).toEqual(
@@ -2023,7 +2046,7 @@ describe('ListArticles kNN per doc type', () => {
           embedding: { videoDocSimilarity: 0.55, imageDocSimilarity: null },
         },
       },
-      user
+      loggedIn
     );
     expect(result.errors).toBeUndefined();
     expect(ids(result)).toEqual(
@@ -2041,7 +2064,7 @@ describe('ListArticles kNN per doc type', () => {
           articleTypes: ['VIDEO'],
         },
       },
-      user
+      loggedIn
     );
     expect(result.errors).toBeUndefined();
     expect(ids(result)).toEqual(['knnMediaTypeVideo']);
@@ -2055,7 +2078,7 @@ describe('ListArticles kNN per doc type', () => {
           articleTypes: ['AUDIO'],
         },
       },
-      user
+      loggedIn
     );
     expect(audioOnly.errors).toBeUndefined();
     expect(createEmbedding).not.toHaveBeenCalled();
@@ -2070,14 +2093,14 @@ describe('ListArticles kNN per doc type', () => {
           articleTypes: ['TEXT'],
         },
       },
-      user
+      loggedIn
     );
     expect(result.errors).toBeUndefined();
     expect(ids(result)).toHaveLength(3);
 
     const tooMany = await query(
       { filter: { moreLikeThis: { like: 'zzz' }, embedding: { k: 251 } } },
-      user
+      loggedIn
     );
     expect(tooMany.errors?.[0].message).toMatch('embedding.k');
   });
@@ -2094,7 +2117,7 @@ describe('ListArticles kNN per doc type', () => {
           statuses: ['NORMAL'],
         },
       },
-      user
+      loggedIn
     );
     expect(result.errors).toBeUndefined();
     expect(ids(result)).toContain('knnMediaTypeNormalText');
