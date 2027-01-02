@@ -97,22 +97,25 @@ async function createNewMediaArticle({
 }
 
 /**
- * @param {string} articleId - For target article
- * @param {string} text
- * @returns result of article & ydoc operation
+ * Write aiResponse to articles. Races against createOrUpdateReplyRequest's
+ * script-update on the same article, which the caller runs concurrently with
+ * this, and against the embedding write. Writing `text` is idempotent, so
+ * retrying on conflict is safe.
  */
-export function writeAITranscript(articleId, text) {
-  // Write aiResponse to articles. Races against createOrUpdateReplyRequest's
-  // script-update on the same article, which the caller runs concurrently with
-  // this, and against the embedding write. Writing `text` is idempotent, so
-  // retrying on conflict is safe.
-  const writeToArticleTextPromise = client.update({
+function writeArticleText(articleId, text) {
+  return client.update({
     index: 'articles',
     id: articleId,
     doc: { text },
     retry_on_conflict: 3,
   });
+}
 
+/**
+ * @param {string} text
+ * @returns {object} ydocs document that holds the text as its first version
+ */
+function createTranscriptYdoc(text) {
   // Prosemirror editor state with AI response text
   const tempState = EditorState.create({ schema });
   const proseMirrorState = tempState.apply(tempState.tr.insertText(text));
@@ -132,22 +135,74 @@ export function writeAITranscript(articleId, text) {
   // Create initial version snapshot
   const snapshot = Y.snapshot(ydoc);
 
-  // Create Y.doc and write to ydoc collection
-  const createYdocPromise = client.index({
-    index: 'ydocs',
-    id: articleId,
-    document: {
-      ydoc: Buffer.from(Y.encodeStateAsUpdate(ydoc)).toString('base64'),
-      versions: [
-        {
-          createdAt: new Date().toISOString(),
-          snapshot: Buffer.from(Y.encodeSnapshot(snapshot)).toString('base64'),
-        },
-      ],
-    },
-  });
+  return {
+    ydoc: Buffer.from(Y.encodeStateAsUpdate(ydoc)).toString('base64'),
+    versions: [
+      {
+        createdAt: new Date().toISOString(),
+        snapshot: Buffer.from(Y.encodeSnapshot(snapshot)).toString('base64'),
+      },
+    ],
+  };
+}
 
-  return Promise.all([writeToArticleTextPromise, createYdocPromise]);
+/**
+ * Replaces the article's text and its whole edit history with the transcript.
+ *
+ * @param {string} articleId - For target article
+ * @param {string} text
+ * @returns result of article & ydoc operation
+ */
+export function writeAITranscript(articleId, text) {
+  return Promise.all([
+    writeArticleText(articleId, text),
+    client.index({
+      index: 'ydocs',
+      id: articleId,
+      document: createTranscriptYdoc(text),
+    }),
+  ]);
+}
+
+/**
+ * Applies the transcript only if nobody has worked on the text yet, so that
+ * edited text and its history are kept.
+ *
+ * @param {string} articleId - For target article
+ * @param {string} text
+ * @returns {Promise<boolean>} whether the transcript is applied
+ */
+async function fillMissingTranscript(articleId, text) {
+  const [{ _source: article }, ydoc] = await Promise.all([
+    client.get({ index: 'articles', id: articleId, _source: ['text'] }),
+    client.get(
+      { index: 'ydocs', id: articleId, _source: ['versions'] },
+      { ignore: [404] }
+    ),
+  ]);
+
+  // The text may be empty because someone cleared it on purpose. The ydoc has
+  // versions then, unlike one of an editor that was only opened.
+  if (article.text || ydoc._source?.versions?.length) return false;
+
+  try {
+    // Written first, and only if the ydoc is still the one read above: someone
+    // may have started typing in the meantime.
+    await client.index({
+      index: 'ydocs',
+      id: articleId,
+      document: createTranscriptYdoc(text),
+      ...(ydoc.found
+        ? { if_seq_no: ydoc._seq_no, if_primary_term: ydoc._primary_term }
+        : { op_type: 'create' }),
+    });
+  } catch (e) {
+    if (e instanceof errors.ResponseError && e.statusCode === 409) return false;
+    throw e;
+  }
+
+  await writeArticleText(articleId, text);
+  return true;
 }
 
 export default {
@@ -199,7 +254,8 @@ export default {
     const aritcleIdPromise = articlePromise.then(({ articleId }) => articleId);
 
     // An existing article is not transcribed again, as its text may have been
-    // edited already; only the transcript made before is applied.
+    // edited already; only the transcript made before is applied, if there is
+    // no text yet.
     const aiResponsePromise = articlePromise
       .then(({ isNew }) =>
         isNew
@@ -224,7 +280,7 @@ export default {
           user
         );
 
-        // writeAITranscript runs in parallel and also partial-updates
+        // fillMissingTranscript runs in parallel and also partial-updates
         // this article (text field). Without retry, concurrent updates
         // race on _seq_no and one side gets HTTP 409.
         return client.update({
@@ -301,11 +357,15 @@ export default {
           // Archive URLs in transcript; don't wait for it
           archiveUrlsFromText(aiResponse.text);
 
-          return writeAITranscript(articleId, aiResponse.text);
+          // A new article is not safe to overwrite either: people can edit it
+          // while the transcript is being made.
+          return fillMissingTranscript(articleId, aiResponse.text);
         })
-        .then(() => {
+        .then((isApplied) => {
           console.log(
-            `[CreateMediaArticle] AI transcript for ${mediaEntry.id} applied`
+            `[CreateMediaArticle] AI transcript for ${mediaEntry.id} ${
+              isApplied ? 'applied' : 'skipped: the article has been edited'
+            }`
           );
         })
         // It's OK to fail this promise, just log as warning

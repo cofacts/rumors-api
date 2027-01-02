@@ -5,6 +5,7 @@ import gql from 'util/GraphQL';
 import { loadFixtures, unloadFixtures } from 'util/fixtures';
 import client from 'util/client';
 import fixtures from '../__fixtures__/CreateMediaArticle';
+import { writeAITranscript } from '../CreateMediaArticle';
 import { getReplyRequestId } from '../CreateOrUpdateReplyRequest';
 import mediaManager from 'util/mediaManager';
 import archiveUrlsFromText from 'util/archiveUrlsFromText';
@@ -771,6 +772,207 @@ describe('creation', () => {
     await client.delete({
       index: 'replyrequests',
       id: replyRequestId,
+    });
+  });
+
+  it('keeps what people type while the transcript is being made', async () => {
+    const user = { id: 'test', appId: 'foo' };
+    mockInsert(
+      mockMediaEntry({
+        id: 'slow_video_hash',
+        url: 'http://foo/video.mp4',
+        type: 'video',
+      })
+    );
+    createTranscript.mockImplementationOnce(async () => {
+      // The article is searchable by now, so people can open and edit it.
+      const {
+        hits: {
+          hits: [{ _id }],
+        },
+      } = await client.search({
+        index: 'articles',
+        query: { term: { attachmentHash: 'slow_video_hash' } },
+      });
+      await client.update({
+        index: 'articles',
+        id: _id,
+        doc: { text: 'Typed by people' },
+        retry_on_conflict: 3,
+      });
+      return { status: 'SUCCESS', text: 'Raw AI transcript' };
+    });
+
+    const { data, errors } = await gql`
+      mutation ($mediaUrl: String!) {
+        CreateMediaArticle(
+          mediaUrl: $mediaUrl
+          articleType: VIDEO
+          reference: { type: LINE }
+        ) {
+          id
+        }
+      }
+    `({ mediaUrl: 'http://foo.com/input_video.mp4' }, { user });
+    expect(errors).toBeUndefined();
+
+    const articleId = data.CreateMediaArticle.id;
+    const { _source: article } = await client.get({
+      index: 'articles',
+      id: articleId,
+    });
+    expect(article.text).toBe('Typed by people');
+
+    // Cleanup
+    await client.delete({ index: 'articles', id: articleId });
+    await client.delete({
+      index: 'replyrequests',
+      id: getReplyRequestId({
+        articleId,
+        appId: user.appId,
+        userId: user.id,
+      }),
+    });
+  });
+
+  describe('when the media is submitted again after it has a transcript', () => {
+    const user = { id: 'test', appId: 'foo' };
+
+    async function submitAgain(name) {
+      const articleId = `${name}Image`;
+      mockQuery(
+        mockMediaEntry({
+          id: `${name}_image_hash`,
+          url: 'http://foo/image.jpeg',
+          type: 'image',
+        }),
+        { isStored: true }
+      );
+
+      const { data, errors } = await gql`
+        mutation ($mediaUrl: String!) {
+          CreateMediaArticle(
+            mediaUrl: $mediaUrl
+            articleType: IMAGE
+            reference: { type: LINE }
+          ) {
+            id
+          }
+        }
+      `({ mediaUrl: 'http://foo.com/input_image.jpeg' }, { user });
+      expect(errors).toBeUndefined();
+      expect(data.CreateMediaArticle.id).toBe(articleId);
+
+      const [{ _source: article }, { _source: ydoc }] = await Promise.all(
+        ['articles', 'ydocs'].map((index) =>
+          client.get({ index, id: articleId })
+        )
+      );
+
+      // Cleanup
+      await client.delete({
+        index: 'replyrequests',
+        id: getReplyRequestId({
+          articleId,
+          appId: user.appId,
+          userId: user.id,
+        }),
+      });
+
+      return { article, ydoc };
+    }
+
+    it('keeps the text people edited and its history', async () => {
+      const { article, ydoc } = await submitAgain('edited');
+      expect(article.text).toBe('Corrected by people');
+      expect(ydoc).toEqual(fixtures['/ydocs/doc/editedImage']);
+    });
+
+    it('does not fill in a text that people cleared', async () => {
+      const { article, ydoc } = await submitAgain('cleared');
+      expect(article.text).toBe('');
+      expect(ydoc).toEqual(fixtures['/ydocs/doc/clearedImage']);
+    });
+
+    it('fills in the transcript when the editor was only opened', async () => {
+      const { article, ydoc } = await submitAgain('opened');
+      expect(article.text).toBe('Raw AI transcript');
+      expect(ydoc.versions).toHaveLength(1);
+    });
+
+    it('fills in the transcript of an article that never had one', async () => {
+      const { article, ydoc } = await submitAgain('untouched');
+      expect(article.text).toBe('Raw AI transcript');
+      expect(ydoc.versions).toHaveLength(1);
+
+      // Cleanup
+      await client.delete({ index: 'ydocs', id: 'untouchedImage' });
+    });
+
+    it.each(['raced', 'racedOpened'])(
+      'keeps what people type just before the transcript is written (%s)',
+      async (name) => {
+        const typedYdoc = { ydoc: 'typed by people' };
+        const originalGet = client.get.bind(client);
+        const getSpy = jest
+          .spyOn(client, 'get')
+          .mockImplementation(async (params, ...rest) => {
+            const result = await originalGet(params, ...rest);
+            if (params.index === 'ydocs') {
+              getSpy.mockRestore();
+              await client.index({
+                index: 'ydocs',
+                id: params.id,
+                document: typedYdoc,
+              });
+            }
+            return result;
+          });
+
+        const { article, ydoc } = await submitAgain(name);
+        expect(article.text).toBe('');
+        expect(ydoc).toEqual(typedYdoc);
+
+        // Cleanup
+        await client.delete({ index: 'ydocs', id: `${name}Image` });
+      }
+    );
+
+    it('leaves the text empty when the ydoc cannot be written', async () => {
+      await client.index({
+        index: 'ydocs',
+        id: 'failedImage',
+        document: { ydoc: 'opened' },
+      });
+      const originalIndex = client.index.bind(client);
+      const indexSpy = jest
+        .spyOn(client, 'index')
+        .mockImplementation((params, ...rest) =>
+          params.index === 'ydocs'
+            ? Promise.reject(new Error('Cannot write ydoc'))
+            : originalIndex(params, ...rest)
+        );
+
+      const { article, ydoc } = await submitAgain('failed');
+      indexSpy.mockRestore();
+      expect(article.text).toBe('');
+      expect(ydoc).toEqual({ ydoc: 'opened' });
+
+      // Cleanup
+      await client.delete({ index: 'ydocs', id: 'failedImage' });
+    });
+
+    it('is replaced with its history by writeAITranscript', async () => {
+      await writeAITranscript('editedImage', 'New AI transcript');
+
+      const [{ _source: article }, { _source: ydoc }] = await Promise.all(
+        ['articles', 'ydocs'].map((index) =>
+          client.get({ index, id: 'editedImage' })
+        )
+      );
+      expect(article.text).toBe('New AI transcript');
+      expect(ydoc.versions).toHaveLength(1);
+      expect(ydoc.versions[0].snapshot).not.toBe('v1');
     });
   });
 
