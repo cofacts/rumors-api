@@ -825,16 +825,20 @@ export default {
           });
           if (docSimilarities.length > 0) {
             // Text query: vectorize the query text (as a query, cached).
-            const queryChunks = await createEmbedding(
-              {
-                id: getQueryEmbeddingCacheId(filter.moreLikeThis.like),
-                type: 'text',
-              },
-              [{ text: filter.moreLikeThis.like }],
-              user,
-              { role: 'query' }
-            );
-            queryVectors = queryChunks.map((c) => c.vector);
+            // When not logged in, only a vector made before is used.
+            const queryInfo = {
+              id: getQueryEmbeddingCacheId(filter.moreLikeThis.like),
+              type: 'text',
+            };
+            const queryChunks = user
+              ? await createEmbedding(
+                  queryInfo,
+                  [{ text: filter.moreLikeThis.like }],
+                  user,
+                  { role: 'query' }
+                )
+              : await getCachedEmbedding(queryInfo, { role: 'query' });
+            queryVectors = (queryChunks ?? []).map((c) => c.vector);
           }
         }
 

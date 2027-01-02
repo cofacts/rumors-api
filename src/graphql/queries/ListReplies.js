@@ -16,7 +16,11 @@ import {
   getKnnK,
 } from 'graphql/util';
 import scrapUrls from 'util/scrapUrls';
-import { createEmbedding, getQueryEmbeddingCacheId } from 'util/embedding';
+import {
+  createEmbedding,
+  getCachedEmbedding,
+  getQueryEmbeddingCacheId,
+} from 'util/embedding';
 import isUrlOnlyText from 'util/isUrlOnlyText';
 
 import { ReplyConnection } from 'graphql/models/Reply';
@@ -216,16 +220,20 @@ export default {
       !isUrlOnlyText(filter.moreLikeThis.like)
     ) {
       try {
-        const queryChunks = await createEmbedding(
-          {
-            id: getQueryEmbeddingCacheId(filter.moreLikeThis.like),
-            type: 'text',
-          },
-          [{ text: filter.moreLikeThis.like }],
-          user,
-          { role: 'query' }
-        );
-        const queryVectors = queryChunks.map((c) => c.vector);
+        // When not logged in, only a vector made before is used.
+        const queryInfo = {
+          id: getQueryEmbeddingCacheId(filter.moreLikeThis.like),
+          type: 'text',
+        };
+        const queryChunks = user
+          ? await createEmbedding(
+              queryInfo,
+              [{ text: filter.moreLikeThis.like }],
+              user,
+              { role: 'query' }
+            )
+          : await getCachedEmbedding(queryInfo, { role: 'query' });
+        const queryVectors = (queryChunks ?? []).map((c) => c.vector);
 
         if (queryVectors.length > 0) {
           // kNN is one more should-query, so a reply is returned when either

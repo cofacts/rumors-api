@@ -1,6 +1,6 @@
 import { loadFixtures, unloadFixtures } from 'util/fixtures';
 import gql from 'util/GraphQL';
-import { createEmbedding } from 'util/embedding';
+import { createEmbedding, getCachedEmbedding } from 'util/embedding';
 import fixtures, {
   knnHighlightFixtures,
   knnPageFixtures,
@@ -11,9 +11,13 @@ import ListReplies from '../ListReplies';
 
 jest.mock('util/embedding', () => ({
   createEmbedding: jest.fn(),
+  getCachedEmbedding: jest.fn(),
   getQueryEmbeddingCacheId: (text) => `query-text:${text}`,
   getReplyEmbeddingCacheId: (text, ref) => `reply:${text}:${ref || ''}`,
 }));
+
+/** Context of a logged-in user; query embeddings are only created for one */
+const loggedIn = { user: { id: 'u', appId: 'a' }, userId: 'u', appId: 'a' };
 
 /** kNN thresholds for every doc type, as the embedding filter */
 const emb = (similarity) => ({
@@ -477,14 +481,17 @@ describe('ListReplies kNN search with highlight', () => {
 
   it('uses the default threshold with {}, and skips kNN with null', async () => {
     // knnHighlightSemantic is found by kNN only.
-    const { data, errors } = await query({ embedding: {} });
+    const { data, errors } = await query({ embedding: {} }, loggedIn);
     expect(errors).toBeUndefined();
     expect(data.ListReplies.edges.map(({ node }) => node.id)).toContain(
       'knnHighlightSemantic'
     );
 
     createEmbedding.mockClear();
-    const skipped = await query({ embedding: { textDocSimilarity: null } });
+    const skipped = await query(
+      { embedding: { textDocSimilarity: null } },
+      loggedIn
+    );
     expect(skipped.errors).toBeUndefined();
     expect(
       skipped.data.ListReplies.edges.map(({ node }) => node.id)
@@ -493,7 +500,7 @@ describe('ListReplies kNN search with highlight', () => {
   });
 
   it('returns the BM25 highlights when kNN is applied', async () => {
-    const { data, errors } = await query({ embedding: emb(0.8) });
+    const { data, errors } = await query({ embedding: emb(0.8) }, loggedIn);
     expect(errors).toBeUndefined();
     expect(createEmbedding).toHaveBeenCalledTimes(1);
 
@@ -565,7 +572,7 @@ describe('ListReplies kNN pagination', () => {
   `;
 
   it('paginates through and counts all kNN matches', async () => {
-    const page1 = await query();
+    const page1 = await query({}, loggedIn);
     expect(page1.errors).toBeUndefined();
     expect(page1.data.ListReplies.totalCount).toBe(3);
     const page1Edges = page1.data.ListReplies.edges;
@@ -574,9 +581,10 @@ describe('ListReplies kNN pagination', () => {
       'knnPage2',
     ]);
 
-    const page2 = await query({
-      after: page1Edges[page1Edges.length - 1].cursor,
-    });
+    const page2 = await query(
+      { after: page1Edges[page1Edges.length - 1].cursor },
+      loggedIn
+    );
     expect(page2.errors).toBeUndefined();
     expect(page2.data.ListReplies.totalCount).toBe(3);
     expect(page2.data.ListReplies.edges.map(({ node }) => node.id)).toEqual([
@@ -617,7 +625,7 @@ describe('ListReplies kNN with BM25', () => {
   // kNN only adds to what BM25 finds, so a reply that matches the keywords is
   // still returned when it has no embedding (e.g. not backfilled yet).
   it('returns what either BM25 or kNN finds, BM25 matches first', async () => {
-    const { data, errors } = await query({ embedding: emb(0.8) });
+    const { data, errors } = await query({ embedding: emb(0.8) }, loggedIn);
     expect(errors).toBeUndefined();
     const { edges } = data.ListReplies;
     expect(edges.map(({ node }) => node.id)).toEqual([
@@ -648,12 +656,41 @@ describe('ListReplies kNN with BM25', () => {
   });
 });
 
+describe('ListReplies kNN when not logged in', () => {
+  const search = () =>
+    ListReplies.resolve(
+      {},
+      { filter: { moreLikeThis: { like: 'covid' }, embedding: {} } },
+      { loaders: { urlLoader: { load: jest.fn().mockResolvedValue(null) } } }
+    );
+
+  it('only uses the query embedding made before', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    createEmbedding.mockReset();
+
+    try {
+      getCachedEmbedding.mockResolvedValueOnce([{ vector: queryVector }]);
+      expect((await search()).highlightQuery).toBeDefined();
+      expect(getCachedEmbedding).toHaveBeenCalledWith(
+        { id: 'query-text:covid', type: 'text' },
+        { role: 'query' }
+      );
+
+      // Not made before: BM25 only, and not logged as a failure.
+      getCachedEmbedding.mockResolvedValueOnce(null);
+      expect((await search()).highlightQuery).toBeUndefined();
+      expect(createEmbedding).not.toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
 describe('ListReplies kNN with a URL-only query', () => {
   const like = 'https://youtu.be/QoJeDjBfVFE?si=0waZA';
   const context = {
-    user: { id: 'u', appId: 'a' },
-    userId: 'u',
-    appId: 'a',
+    ...loggedIn,
     // The URL is cached, so that it is not fetched.
     loaders: {
       urlLoader: {

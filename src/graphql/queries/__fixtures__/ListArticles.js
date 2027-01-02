@@ -420,6 +420,15 @@ export const knnRetrieverFixtures = {
     request: 'gemini-embedding-2/768/raw-v1',
     embeddings: [{ vector: [0.9, 0.8, 0.7] }],
   },
+  '/airesponses/doc/knn-query-text-reuse': {
+    type: 'EMBEDDING',
+    docId:
+      'query-text:cached query@gemini-embedding-2/768/query-similarity-prefix-v1',
+    status: 'SUCCESS',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    request: 'gemini-embedding-2/768/query-similarity-prefix-v1',
+    embeddings: [{ vector: [0.6, 0.5, 0.4] }],
+  },
 };
 
 export const knnHighlightFixtures = {
