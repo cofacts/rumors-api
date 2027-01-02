@@ -408,8 +408,8 @@ export const noAttachmentHashFixtures = {
 // The fixtures below are loaded only in the kNN tests that need them, to keep
 // the snapshots of the default fixtures unaffected.
 
-// Embedding made before for media, read by the kNN retriever test when the
-// media cannot be uploaded.
+// Embeddings made before, read by the kNN retriever tests: for media that cannot
+// be uploaded, and for a query text when not logged in.
 //
 export const knnRetrieverFixtures = {
   '/airesponses/doc/knn-media-reuse': {
